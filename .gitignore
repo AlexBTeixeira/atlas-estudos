@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dev-dist/
+.wrangler/
+.dev.vars
+worker/.dev.vars
+*.local
+*.log
+.DS_Store
+scripts/migration.sql
+
+# artefatos de build do wrangler (dry-run)
+worker/worker/

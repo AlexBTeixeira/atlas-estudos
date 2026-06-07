@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5a7d4a"/>
+      <stop offset="100%" stop-color="#3a5fbf"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0d0d0f"/>
+  <!-- wordmark mark "A" em degradê (ESPEC §10: ícone usa o degradê de marca) -->
+  <path d="M18 46 L29 18 H35 L46 46 H39.5 L37 39 H27 L24.5 46 Z M29 33 H35 L32 24.5 Z"
+        fill="url(#g)"/>
+  <circle cx="48" cy="44" r="3.2" fill="url(#g)"/>
+</svg>

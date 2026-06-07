@@ -1,0 +1,35 @@
+{
+  "name": "atlas-estudos",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Atlas Estudos — PWA local-first de captura de aulas, enriquecimento por IA, export Notion, metas, sessões e gamificação.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "worker:dev": "wrangler dev --config worker/wrangler.toml",
+    "worker:deploy": "wrangler deploy --config worker/wrangler.toml",
+    "db:init": "wrangler d1 execute atlas-estudos --file=worker/schema.sql --config=worker/wrangler.toml",
+    "db:init:remote": "wrangler d1 execute atlas-estudos --file=worker/schema.sql --remote --config=worker/wrangler.toml",
+    "db:migrate": "wrangler d1 execute atlas-estudos --file=worker/migrations/0001_course_fields.sql --config=worker/wrangler.toml",
+    "db:migrate:remote": "wrangler d1 execute atlas-estudos --file=worker/migrations/0001_course_fields.sql --remote --config=worker/wrangler.toml",
+    "db:reset": "wrangler d1 execute atlas-estudos --file=scripts/reset-db.sql --config=worker/wrangler.toml",
+    "db:reset:remote": "wrangler d1 execute atlas-estudos --file=scripts/reset-db.sql --remote --config=worker/wrangler.toml"
+  },
+  "dependencies": {
+    "dexie": "^4.0.8",
+    "dexie-react-hooks": "^1.1.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^9.0.1",
+    "remark-gfm": "^4.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20240909.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "vite": "^5.4.2",
+    "vite-plugin-pwa": "^0.20.5",
+    "wrangler": "^3.78.0"
+  }
+}

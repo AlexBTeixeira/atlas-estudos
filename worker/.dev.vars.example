@@ -1,0 +1,4 @@
+# Segredos para `wrangler dev` local. Copie para `worker/.dev.vars` (NÃO versionar).
+# Em produção use `wrangler secret put` (variáveis de ambiente cifradas) — ESPEC §2.
+GEMINI_API_KEY="sua-chave-do-google-ai-studio"
+NOTION_API_KEY="seu-token-de-integracao-do-notion"

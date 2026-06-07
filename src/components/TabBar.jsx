@@ -1,0 +1,66 @@
+import { PressableScale } from './primitives.jsx'
+
+/** Ícones lineares simples (stroke = currentColor). Compartilhado com a SideRail. */
+export const NavIcon = ({ name }) => {
+  const common = { width: 22, height: 22, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }
+  const paths = {
+    today: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    courses: <><path d="M4 5h11a2 2 0 0 1 2 2v12" /><path d="M4 5v12a2 2 0 0 0 2 2h11" /><path d="M8 9h5" /></>,
+    session: <><circle cx="12" cy="13" r="7" /><path d="M12 13V9M9 2h6" /></>,
+    notes: <><path d="M5 4h10l4 4v12H5z" /><path d="M15 4v4h4M8 13h7M8 16h5" /></>,
+    more: <><circle cx="6" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="18" cy="12" r="1.4" /></>
+  }
+  return <svg {...common}>{paths[name]}</svg>
+}
+
+export const NAV_TABS = [
+  { key: 'today', label: 'Hoje', icon: 'today' },
+  { key: 'courses', label: 'Cursos', icon: 'courses' },
+  { key: 'session', label: 'Sessão', icon: 'session' },
+  { key: 'notes', label: 'Notas', icon: 'notes' },
+  { key: 'more', label: 'Mais', icon: 'more' }
+]
+
+export default function TabBar({ active, onChange }) {
+  return (
+    <nav
+      className="tab-bar"
+      style={{
+        position: 'sticky', bottom: 0, zIndex: 15,
+        background: 'color-mix(in srgb, var(--surface) 92%, transparent)',
+        backdropFilter: 'blur(12px)',
+        borderTop: '1px solid var(--border)',
+        gridTemplateColumns: 'repeat(5, 1fr)',
+        paddingBottom: 'env(safe-area-inset-bottom)'
+      }}
+    >
+      {NAV_TABS.map((t) => {
+        const isActive = active === t.key
+        return (
+          <PressableScale
+            key={t.key}
+            onClick={() => onChange(t.key)}
+            aria-current={isActive ? 'page' : undefined}
+            style={{
+              background: 'none', border: 'none',
+              padding: '10px 0 8px', position: 'relative',
+              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+              color: isActive ? 'var(--text)' : 'var(--text-tertiary)'
+            }}
+          >
+            {/* Barra ativa em degradê (ESPEC §7.1 ponto 3) */}
+            <span
+              style={{
+                position: 'absolute', top: 0, width: 26, height: 3, borderRadius: 999,
+                background: isActive ? 'var(--brand-gradient)' : 'transparent',
+                transition: 'background var(--motion-base)'
+              }}
+            />
+            <NavIcon name={t.icon} />
+            <span className="t-microLabel uppercase">{t.label}</span>
+          </PressableScale>
+        )
+      })}
+    </nav>
+  )
+}

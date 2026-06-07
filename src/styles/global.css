@@ -1,0 +1,361 @@
+@import './tokens.css';
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; }
+
+/* Trava o scroll lateral: nada deve estourar a largura da viewport no mobile. */
+html, body { max-width: 100%; overflow-x: hidden; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-text);
+  font-size: 15px;
+  line-height: 23px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overscroll-behavior-y: none;
+}
+
+/* Quebra palavras muito longas (nomes de curso, URLs) em vez de transbordar. */
+h1, h2, h3, p { overflow-wrap: anywhere; }
+
+/* Recorta texto longo em N linhas com reticências (nomes de curso, títulos de nota). */
+.clamp-1, .clamp-2 {
+  display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.clamp-1 { -webkit-line-clamp: 1; }
+.clamp-2 { -webkit-line-clamp: 2; }
+
+button { font-family: inherit; color: inherit; }
+input, textarea, select { font-family: inherit; color: inherit; }
+
+::-webkit-scrollbar { width: 0; height: 0; }
+
+/* ---------- Tipografia (ESPEC §7.3) ---------- */
+.t-hero        { font-family: var(--font-display); font-size: 56px; line-height: 52px; font-weight: 800; letter-spacing: -0.045em; }
+.t-screenTitle { font-family: var(--font-display); font-size: 32px; line-height: 31px; font-weight: 800; letter-spacing: -0.03em; }
+.t-sectionTitle{ font-family: var(--font-display); font-size: 22px; line-height: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.t-cardTitle   { font-family: var(--font-display); font-size: 17px; line-height: 20px; font-weight: 800; letter-spacing: -0.02em; }
+.t-bigNumber   { font-family: var(--font-display); font-size: 40px; line-height: 38px; font-weight: 800; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.t-body        { font-family: var(--font-text); font-size: 15px; line-height: 23px; font-weight: 400; }
+.t-bodyEmphasis{ font-family: var(--font-text); font-size: 15px; line-height: 22px; font-weight: 600; }
+.t-label       { font-family: var(--font-text); font-size: 14px; line-height: 20px; font-weight: 500; }
+.t-meta        { font-family: var(--font-mono); font-size: 11px; line-height: 16px; font-weight: 400; letter-spacing: 0.15em; }
+.t-microLabel  { font-family: var(--font-mono); font-size: 9px;  line-height: 12px; font-weight: 700; letter-spacing: 0.15em; }
+
+.uppercase { text-transform: uppercase; }
+.tsec { color: var(--text-secondary); }
+.tter { color: var(--text-tertiary); }
+
+/* ---------- Degradê de marca em texto (ponto da logo, badges) ---------- */
+.brand-text {
+  background: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+
+/* ---------- Cartões base (ESPEC §7.7) ---------- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+/* ---------- Botões ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs);
+  border: none; border-radius: var(--radius-pill);
+  padding: 12px 20px; cursor: pointer;
+  font-family: var(--font-text); font-weight: 700; font-size: 15px;
+  transition: transform var(--motion-fast) var(--ease-out), opacity var(--motion-fast);
+}
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: var(--accent); color: var(--accent-text); }
+.btn-ghost   { background: var(--accent-subtle); color: var(--text); }
+.btn-grad    { background: var(--brand-gradient); color: #fff; } /* momento especial (ex.: retomar) */
+.btn-block   { width: 100%; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+
+/* ---------- Chips / filtros ---------- */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); background: var(--surface);
+  border-radius: var(--radius-pill); padding: 8px 14px;
+  font-size: 14px; font-weight: 600; color: var(--text-secondary);
+  cursor: pointer; white-space: nowrap;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+.chip:active { transform: scale(0.97); }
+.chip[data-active='true'] {
+  background: var(--brand-gradient); color: #fff; border-color: transparent;
+}
+/* Chip que pode conter texto longo (nome de curso): quebra dentro da largura
+   disponível em vez de virar um chip mais largo que a tela. */
+.chip-wrap { white-space: normal; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+
+/* ---------- App layout (adaptativo: telefone vs. desktop) ---------- */
+.app-shell {
+  max-width: 480px; margin: 0 auto;
+  width: 100%;
+  height: 100vh;   /* fallback p/ navegadores sem dvh */
+  height: 100dvh;  /* viewport dinâmica: fixa a TabBar no FIM DA TELA no mobile (não no fim do conteúdo) */
+  overflow: hidden; /* nada rola no nível do shell; a .scroll-area é quem rola */
+  background: var(--bg);
+  display: flex; flex-direction: column;
+}
+.app-main {
+  flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  position: relative; /* âncora de overlays e FAB */
+}
+
+/* Navegação inferior (telefone). display no CSS p/ o desktop poder escondê-la. */
+.tab-bar { display: grid; }
+
+/* Trilha lateral (só desktop) */
+.side-rail { display: none; }
+
+/* Navegação em header (só desktop, e quando ligada em Configurações). Substitui a SideRail. */
+.top-bar { display: none; }
+.top-bar-nav { display: flex; align-items: center; gap: 2px; margin-left: var(--space-lg); }
+@media (min-width: 900px) {
+  .top-bar {
+    display: flex; align-items: center; flex-shrink: 0;
+    padding: 0 var(--space-xl); height: 56px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(12px);
+  }
+}
+
+/* FAB — flutua acima da tab bar no telefone; margem normal no desktop */
+.fab {
+  right: var(--space-lg);
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  transition: transform var(--motion-base) var(--ease-out), box-shadow var(--motion-base);
+}
+@media (min-width: 900px) {
+  .fab { right: var(--space-xl); bottom: var(--space-xl); width: 60px; height: 60px; }
+}
+
+/* Cabeçalho e área de rolagem com largura de leitura confortável no desktop */
+.screen-header {
+  padding: calc(env(safe-area-inset-top) + var(--space-lg)) var(--space-lg) var(--space-sm);
+}
+.head-inner {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-md);
+}
+.scroll-area {
+  flex: 1; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
+  padding: var(--space-lg);
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+/* Home (Direção 2 · Painel): coluna única no telefone; 2 colunas no desktop.
+   "Agora" no topo, "Seu ritmo" como trilho à direita, Semana + Recentes abaixo. */
+.dash-grid {
+  display: grid;
+  gap: var(--space-lg);
+  /* minmax(0, …) deixa a coluna encolher abaixo do min-content dos filhos
+     (evita o "grid blowout" que empurrava cards além da largura da tela). */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "agora" "ritmo" "semana" "recentes";
+  align-items: start;
+}
+/* Itens de grid têm min-width:auto (=min-content) por padrão e estouram a coluna;
+   forçar 0 deixa o conteúdo encolher/quebrar dentro da largura disponível. */
+.dash-grid > * { min-width: 0; }
+
+/* Grade da "Semana": no máx. 2 por linha no telefone e 3 no desktop; os blocos
+   crescem (flex-grow) para preencher a linha quando há menos itens que o limite,
+   e quebram para a linha de baixo quando há mais. */
+.week-grid { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.week-grid > * { flex: 1 1 calc(50% - var(--space-sm)); min-width: 0; }
+@media (min-width: 900px) {
+  .week-grid > * { flex: 1 1 calc(33.333% - var(--space-sm)); }
+}
+
+/* Divisória fina (dentro de cartões densos) */
+.divider { height: 1px; background: var(--border); border: 0; margin: 0; }
+
+/* Ponto "ao vivo" pulsante (degradê de marca = momento especial) */
+.live-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  background: var(--brand-gradient);
+  box-shadow: 0 0 0 0 var(--brand-glow);
+  animation: live-pulse 1.8s var(--ease-out) infinite;
+}
+@keyframes live-pulse {
+  0%   { box-shadow: 0 0 0 0 var(--brand-glow); }
+  70%  { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+/* Grade que vira 2 colunas em telas largas */
+.grid-auto { display: flex; flex-direction: column; gap: var(--space-sm); }
+
+/* Grade de cartões pequenos: reflui sempre (telefone e desktop) conforme a largura. */
+.grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-sm); }
+
+/* Fileira de metas: rola na horizontal no telefone, quebra em grade no desktop */
+.goal-row { display: flex; gap: var(--space-md); overflow-x: auto; padding-bottom: 4px; }
+
+@media (min-width: 900px) {
+  /* Layout fluido: o app ocupa toda a largura da janela; nada de largura fixa.
+     A trilha lateral tem largura própria e o conteúdo preenche o resto. */
+  .app-shell {
+    max-width: none; width: 100%;
+    height: 100vh; height: 100dvh;
+  }
+  .app-shell.nav-side   { flex-direction: row; }    /* trilha lateral + conteúdo */
+  .app-shell.nav-header { flex-direction: column; } /* header no topo + conteúdo */
+  .side-rail { display: flex; }
+  .tab-bar { display: none; }
+  .app-main {
+    min-height: 0;
+    background: var(--bg);
+  }
+  .app-shell.nav-side .app-main { border-left: 1px solid var(--border); }
+  .screen-header { padding: var(--space-xl) var(--space-xl) var(--space-md); }
+  .scroll-area { padding: var(--space-md) var(--space-xl) var(--space-xxl); }
+  /* Home: 2 colunas — ação/semana/recentes à esquerda; "Seu ritmo" à direita. */
+  .dash-grid {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    grid-template-areas:
+      "agora    ritmo"
+      "semana   ritmo"
+      "recentes ritmo";
+  }
+  /* Listas reflluem: quantas colunas couberem, mínimo ~260px cada. */
+  .grid-auto { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-sm); }
+  .goal-row { flex-wrap: wrap; overflow-x: visible; }
+  .goal-row > .card { flex: 0 0 auto; }
+}
+
+/* Telas muito largas: dá um respiro maior nas laterais, mas sem travar largura. */
+@media (min-width: 1600px) {
+  .scroll-area { padding-left: var(--space-xxl); padding-right: var(--space-xxl); }
+  .screen-header { padding-left: var(--space-xxl); padding-right: var(--space-xxl); }
+}
+
+/* ---------- Hover/interação (só em dispositivos com cursor) ---------- */
+@media (hover: hover) {
+  .card.interactive { transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-base), border-color var(--motion-base); }
+  .card.interactive:hover { transform: translateY(-2px); box-shadow: var(--shadow-elevated); border-color: var(--border-strong); }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-grad:hover { filter: brightness(1.07); box-shadow: 0 8px 22px var(--brand-glow); }
+  .btn-ghost:hover { background: var(--accent-subtle); filter: brightness(1.2); }
+  .chip:hover { border-color: var(--border-strong); }
+  .fab:hover { transform: translateY(-2px) scale(1.04); box-shadow: 0 10px 24px var(--brand-glow); }
+}
+
+/* ---------- Animações ---------- */
+.spin { animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@keyframes badge-ignite {
+  0%   { transform: scale(0.6); opacity: 0; filter: grayscale(1); }
+  60%  { transform: scale(1.12); opacity: 1; filter: grayscale(0); }
+  100% { transform: scale(1); opacity: 1; filter: grayscale(0); }
+}
+
+/* ---------- Toasts in-app (conquistas + avisos efêmeros) ---------- */
+.toast-host {
+  position: fixed; z-index: 60; pointer-events: none;
+  top: calc(env(safe-area-inset-top) + var(--space-md));
+  left: 0; right: 0; padding: 0 var(--space-md);
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-sm);
+}
+.toast { pointer-events: auto; max-width: min(360px, calc(100vw - 2 * var(--space-md))); animation: toast-in var(--motion-base) var(--ease-out); }
+.toast-message {
+  background: var(--accent); color: var(--accent-text);
+  padding: 10px 18px; border-radius: var(--radius-pill); box-shadow: var(--shadow-elevated);
+}
+.toast-achievement {
+  display: flex; align-items: center; gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg); box-shadow: var(--shadow-fab);
+  animation: badge-ignite var(--motion-slow) var(--ease-bounce);
+}
+.toast-badge {
+  width: 44px; height: 44px; border-radius: var(--radius-md);
+  display: grid; place-items: center; flex-shrink: 0;
+  background: var(--accent-subtle); color: var(--text);
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Desktop: canto inferior-direito da janela (longe da SideRail e do centro). */
+@media (min-width: 900px) {
+  .toast-host {
+    top: auto; left: auto;
+    right: var(--space-xl); bottom: var(--space-xl);
+    align-items: flex-end; padding: 0;
+  }
+}
+
+/* Entrada de tela: fade + sobe levemente */
+.screen-enter { animation: screen-in var(--motion-medium) var(--ease-out) both; }
+@keyframes screen-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Itens de lista entram escalonados */
+.rise { animation: rise var(--motion-base) var(--ease-out) both; }
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------- Heatmap de constância (estilo GitHub, sem matiz nova) ---------- */
+.heat-scroll { overflow-x: auto; padding-bottom: 2px; }
+.heat-inner { display: inline-flex; flex-direction: column; gap: 4px; min-width: min-content; }
+.heat-months { display: flex; gap: 3px; }
+.heat-wd-spacer { width: 22px; flex-shrink: 0; }
+.heat-month { width: 11px; flex-shrink: 0; white-space: nowrap; }
+.heat-body { display: flex; gap: 3px; }
+.heat-col { display: grid; grid-auto-rows: 11px; gap: 3px; }
+.heat-wd { width: 22px; flex-shrink: 0; }
+.heat-cell {
+  width: 11px; height: 11px; border-radius: var(--radius-xs);
+  background: var(--surface-muted); display: inline-block;
+}
+/* Intensidade = valor da tinta. Em claro escurece; em escuro clareia (mais = mais brilho). */
+.heat-cell.l1 { background: color-mix(in srgb, var(--text) 16%, var(--surface-muted)); }
+.heat-cell.l2 { background: color-mix(in srgb, var(--text) 36%, var(--surface-muted)); }
+.heat-cell.l3 { background: color-mix(in srgb, var(--text) 60%, var(--surface-muted)); }
+.heat-cell.l4 { background: color-mix(in srgb, var(--text) 88%, var(--surface-muted)); }
+.heat-cell.future { background: transparent; }
+.heat-cell.today { box-shadow: 0 0 0 1.5px var(--brand-fallback); }
+
+/* Glow decorativo de marca (momento especial: hero/splash — ESPEC §7.1) */
+.brand-orb {
+  position: absolute; border-radius: 50%;
+  background: var(--brand-gradient);
+  filter: blur(46px); opacity: 0.28; pointer-events: none; z-index: 0;
+}
+
+/* ---------- Markdown renderizado (nota enriquecida, resumo semanal) ---------- */
+.md-body { font-size: 15px; line-height: 23px; }
+.md-body h1,.md-body h2,.md-body h3 { font-family: var(--font-display); letter-spacing: -0.02em; margin: 1em 0 0.4em; }
+.md-body h1 { font-size: 24px; } .md-body h2 { font-size: 20px; } .md-body h3 { font-size: 17px; }
+.md-body p { margin: 0 0 0.8em; }
+.md-body code { font-family: var(--font-mono); font-size: 13px; background: var(--surface-muted); padding: 2px 5px; border-radius: 4px; }
+.md-body pre { background: var(--surface-muted); padding: var(--space-md); border-radius: var(--radius-md); overflow-x: auto; }
+.md-body pre code { background: none; padding: 0; }
+.md-body blockquote { border-left: 3px solid var(--border-strong); margin: 0 0 0.8em; padding: 4px 0 4px 14px; color: var(--text-secondary); }
+.md-body table { border-collapse: collapse; width: 100%; margin: 0 0 0.8em; font-size: 14px; }
+.md-body th,.md-body td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.md-body img { max-width: 100%; border-radius: var(--radius-md); }
+.md-body ul,.md-body ol { padding-left: 1.2em; margin: 0 0 0.8em; }
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
