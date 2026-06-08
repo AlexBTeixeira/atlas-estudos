@@ -93,6 +93,14 @@ function parseInline(text: string): any[] {
   return rich.length ? rich : richText(text)
 }
 
+/** Divide uma linha de tabela Markdown em células, preservando vazias internas (sem desalinhar colunas). */
+function splitTableRow(line: string): string[] {
+  let s = line.trim()
+  if (s.startsWith('|')) s = s.slice(1)
+  if (s.endsWith('|')) s = s.slice(0, -1)
+  return s.split('|').map((c) => c.trim())
+}
+
 const SPECIAL = /^(#|-|\*|>|```|!\[|⚠️|💡|📌|\d+\.\s)/
 function isSpecial(line: string): boolean {
   const l = line.trim()
@@ -146,18 +154,15 @@ export async function parseMarkdownToBlocks(env: any, content: string): Promise<
     const line = lines[i].trim()
     if (!line) { i++; continue }
 
-    if (line.startsWith('### ') && line.length > 4) {
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/)
+    if (headingMatch) {
       dividerBeforeHeading()
-      const t = line.slice(4).trim()
-      if (t) { blocks.push({ object: 'block', type: 'heading_3', heading_3: { rich_text: parseInline(t), color: 'default', is_toggleable: false } }); last = 'heading_3' }
-    } else if (line.startsWith('## ') && line.length > 3) {
-      dividerBeforeHeading()
-      const t = line.slice(3).trim()
-      if (t) { blocks.push({ object: 'block', type: 'heading_2', heading_2: { rich_text: parseInline(t), color: 'default', is_toggleable: false } }); last = 'heading_2' }
-    } else if (line.startsWith('# ') && line.length > 2) {
-      dividerBeforeHeading()
-      const t = line.slice(2).trim()
-      if (t) { blocks.push({ object: 'block', type: 'heading_1', heading_1: { rich_text: parseInline(t), color: 'default', is_toggleable: false } }); last = 'heading_1' }
+      // Notion só tem heading_1/2/3 — níveis mais profundos (#### etc.) caem em heading_3
+      // em vez de vazarem como texto literal "#### Título".
+      const level = Math.min(headingMatch[1].length, 3)
+      const type = `heading_${level}`
+      const t = headingMatch[2].trim()
+      if (t) { blocks.push({ object: 'block', type, [type]: { rich_text: parseInline(t), color: 'default', is_toggleable: false } }); last = type }
     } else if (line.startsWith('![')) {
       const m = line.match(/!\[(.*?)\]\((.+?)\)/)
       if (m) {
@@ -176,19 +181,19 @@ export async function parseMarkdownToBlocks(env: any, content: string): Promise<
       }
     } else if (line.includes('|') && i + 1 < lines.length && lines[i + 1].includes('---')) {
       const rows: string[][] = []
-      rows.push(line.split('|').map((c) => c.trim()).filter(Boolean))
-      i += 2
+      rows.push(splitTableRow(line))
+      i += 2 // pula a linha separadora |---|---|
       while (i < lines.length && lines[i].includes('|')) {
-        const cells = lines[i].split('|').map((c) => c.trim()).filter(Boolean)
+        const cells = splitTableRow(lines[i])
         if (cells.length) rows.push(cells)
         i++
       }
       i--
       if (rows.length) {
-        const width = rows[0].length
+        const width = rows[0].length // Notion exige que toda linha tenha exatamente table_width células
         const table: any = { object: 'block', type: 'table', table: { table_width: width, has_column_header: true, has_row_header: false, children: [] } }
         for (const row of rows) {
-          const cells = row.map((c) => parseInline(c))
+          const cells = row.slice(0, width).map((c) => parseInline(c))
           while (cells.length < width) cells.push(richText(''))
           table.table.children.push({ type: 'table_row', table_row: { cells } })
         }

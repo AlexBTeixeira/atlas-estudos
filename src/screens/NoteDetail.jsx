@@ -94,9 +94,14 @@ export default function NoteDetail({ id, onClose }) {
     try {
       // Troca as imagens por ___IMAGE_MARKER_N___ (a IA preserva); restaura depois.
       const { markered, map } = toMarkers(note.original_text)
-      const { enriched_text, tags } = await api.enrich({ text: markered, course_id: note.course_id })
+      const { enriched_text, tags, title } = await api.enrich({ text: markered, course_id: note.course_id })
       const patch = { id, enriched_text: fromMarkers(enriched_text, map) }
       if (tags?.length) patch.tags = JSON.stringify(tags) // curadoria por IA → alimenta a busca
+      // Título da IA substitui o derivado das primeiras palavras (preserva um título digitado à mão).
+      if (title) {
+        const auto = firstLineTitle(note.original_text)
+        if (!note.title || note.title === 'Sem título' || note.title === auto) patch.title = title
+      }
       await saveNote(patch)
       celebrate(await unlockSlug('primeira_nota_enriquecida'))
       setTab('enriched')

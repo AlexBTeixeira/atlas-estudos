@@ -3,7 +3,7 @@
  * Chaves Gemini/Notion = Worker Secrets; nunca trafegam ao cliente.
  * D1 é a fonte canônica; o cliente é local-first e sincroniza via outbox.
  */
-import { enrichText, generateTags, summarizeWeek } from './ai'
+import { enrichText, generateTags, generateTitle, summarizeWeek } from './ai'
 import * as notion from './notion'
 
 interface Env {
@@ -115,8 +115,11 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
           return err('Muitas solicitações de IA. Aguarde um minuto.', 429)
         }
         const enriched_text = await enrichText(env, text)
-        const tags = await generateTags(env, text) // curadoria: 3–5 tags (falha silenciosa)
-        return json({ enriched_text, tags })
+        const [tags, title] = await Promise.all([
+          generateTags(env, text), // curadoria: 3–5 tags (falha silenciosa)
+          generateTitle(env, text) // título descritivo (falha silenciosa → '')
+        ])
+        return json({ enriched_text, tags, title })
       }
 
       if (path === '/ai/weekly-summary' && req.method === 'POST') {

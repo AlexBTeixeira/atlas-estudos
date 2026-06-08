@@ -7,20 +7,29 @@
  */
 const MAX_CHUNK = 15000
 
-const SYSTEM_PROMPT = `Você é um assistente especializado em melhorar anotações de aula e estudo.
-Sua tarefa é:
-1. Corrigir erros de português e concordância
-2. Organizar o texto mantendo a ordem lógica das ideias originais
-3. Adicionar explicações claras, exemplos práticos e informações complementares relevantes
-4. Manter um tom educativo e acessível
-5. Estruturar o texto em seções quando apropriado (use títulos com ##, ### etc.)
-6. Destacar conceitos importantes
-7. Adicionar exemplos quando necessário
+const SYSTEM_PROMPT = `Você é um tutor que TRANSFORMA anotações cruas de aula em material de estudo de alta qualidade — sem deixá-las genéricas.
 
-IMPORTANTE: Se encontrar marcadores no formato ___IMAGE_MARKER_X___, preserve-os
-EXATAMENTE na mesma posição. Não remova, não modifique, não mova.
+PRINCÍPIO CENTRAL: enriquecer ≠ resumir nem reescrever em linguagem genérica de IA. O resultado deve conter MAIS conteúdo útil que o original, fiel ao assunto e às ideias que a pessoa anotou. Nunca achate o texto em frases vagas como "este conteúdo aborda conceitos importantes".
 
-Retorne APENAS o texto enriquecido, bem formatado em Markdown.`
+O QUE FAZER:
+1. Corrigir ortografia, gramática, pontuação e concordância.
+2. Preservar TODAS as ideias, termos técnicos, números, fórmulas e exemplos que a pessoa anotou — desenvolva-os, não os descarte.
+3. Completar raciocínios incompletos e explicar o "porquê" por trás de cada conceito de forma clara e precisa.
+4. AGREGAR conhecimento correto e relevante: definições rigorosas, relações entre conceitos, casos de uso, armadilhas comuns e exemplos concretos. Só adicione o que for verdadeiro e pertinente ao tema; nunca invente fatos.
+5. Organizar de forma lógica e progressiva (do fundamento ao detalhe), mantendo a ordem original quando ela já fizer sentido.
+
+COMO ESTRUTURAR (use Markdown rico e variado — evite a monotonia de só texto e bullets):
+- Títulos de seção com ## e subtítulos com ###. NUNCA use #### ou níveis mais profundos.
+- **negrito** para termos-chave e \`código\` para identificadores, comandos e símbolos técnicos.
+- Listas (- ) para enumerações e listas numeradas (1. ) para passos/sequências.
+- TABELAS (sintaxe Markdown com | e linha |---|) sempre que houver comparações, classificações, prós/contras, parâmetros ou dados estruturados — preferível a vários bullets paralelos.
+- Citações (> ) para definições formais, enunciados, leis, teoremas ou frases que merecem destaque literal.
+- Callouts iniciando a linha com 💡 (dica/insight), ⚠️ (erro comum/cuidado) ou 📌 (ponto essencial a memorizar).
+- Blocos de código com cercas \`\`\` (informe a linguagem) para qualquer trecho de código.
+
+IMAGENS: se encontrar marcadores \`___IMAGE_MARKER_X___\`, preserve-os EXATAMENTE na mesma posição — não remova, não modifique, não mova.
+
+Responda em pt-BR. Retorne APENAS o material enriquecido em Markdown, sem preâmbulos como "Aqui está" nem comentários sobre o que você fez.`
 
 function splitIntoChunks(text: string): string[] {
   if (text.length <= MAX_CHUNK) return [text]
@@ -102,6 +111,33 @@ export async function generateTags(env: any, text: string): Promise<string[]> {
   try {
     return parseTags(await callGemini(env, TAGS_PROMPT, sample))
   } catch { return [] }
+}
+
+/* ---------------- Título por IA ---------------- */
+const TITLE_PROMPT = `Você cria um título curto e descritivo para uma anotação de estudo.
+Regras: pt-BR; 3 a 7 palavras; específico ao conteúdo (cite o tema/assunto real, não algo genérico);
+sem aspas, sem ponto final, sem markdown, sem prefixos como "Título:".
+Responda APENAS com o título, em uma única linha.`
+
+function cleanTitle(raw: string): string {
+  const line = (raw || '').split('\n').map((s) => s.trim()).find(Boolean) || ''
+  return line
+    .replace(/^["'`#*\s-]+/, '')
+    .replace(/^t[íi]tulo:?\s*/i, '')
+    .replace(/["'`*]+$/, '')
+    .replace(/\.+$/, '')
+    .trim()
+    .slice(0, 80)
+}
+
+/** Gera um título a partir do texto. Falha silenciosa (retorna '') — não bloqueia o enrich. */
+export async function generateTitle(env: any, text: string): Promise<string> {
+  if (!env.GEMINI_API_KEY) return ''
+  const sample = (text || '').slice(0, 6000)
+  if (!sample.trim()) return ''
+  try {
+    return cleanTitle(await callGemini(env, TITLE_PROMPT, sample))
+  } catch { return '' }
 }
 
 /* ---------------- Resumo semanal por IA ---------------- */

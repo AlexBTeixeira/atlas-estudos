@@ -1,4 +1,4 @@
-import { buildContributions } from '../lib/contributions.js'
+import { buildContributions, HEAT_START } from '../lib/contributions.js'
 import { MetaLabel } from './primitives.jsx'
 
 /**
@@ -8,10 +8,10 @@ import { MetaLabel } from './primitives.jsx'
  */
 const WEEKDAYS = ['Seg', '', 'Qua', '', 'Sex', '', '']
 
-export default function ContributionGraph({ sessions, weeks = 26 }) {
-  const { columns, monthLabels, activeDays, totalMinutes } = buildContributions(sessions, { weeks })
+export default function ContributionGraph({ sessions, start = HEAT_START }) {
+  const { columns, monthLabels, activeDays, totalMinutes, weeks: span } = buildContributions(sessions, { start })
   const hours = Math.floor(totalMinutes / 60)
-  const summary = `Você estudou em ${activeDays} ${activeDays === 1 ? 'dia' : 'dias'} nas últimas ${weeks} semanas` +
+  const summary = `Você estudou em ${activeDays} ${activeDays === 1 ? 'dia' : 'dias'} nas últimas ${span} semanas` +
     (hours > 0 ? `, somando ${hours}h.` : '.')
 
   return (

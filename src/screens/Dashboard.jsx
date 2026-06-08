@@ -163,7 +163,7 @@ export default function Dashboard() {
             <div style={{ gridArea: 'ritmo', display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
               <Ritmo streak={streak} streakRatio={streakRatio} minsToday={minsToday}
                 minsWeek={minsWeek} xp={xp} remaining={remaining} nextBadge={nextBadge} />
-              <ContributionGraph sessions={allSessions} weeks={26} />
+              <ContributionGraph sessions={allSessions} />
             </div>
 
             <div style={{ gridArea: 'semana', display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>

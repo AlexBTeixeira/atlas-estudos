@@ -13,6 +13,9 @@ import { localDayKey, isoWeekday } from './time.js'
 const MES = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ']
 const DAY_MS = 86400000
 
+/** Primeira data do heatmap (início do uso do app) — não mostra meses vazios antes disso. */
+export const HEAT_START = '2026-06-01'
+
 /** Nível 0–4 a partir de minutos focados no dia. */
 function levelFor(minutes) {
   if (minutes <= 0) return 0
@@ -31,7 +34,7 @@ function keyFromMidUTC(ms) {
   return `${y}-${m}-${day}`
 }
 
-export function buildContributions(sessions, { weeks = 26, now = new Date() } = {}) {
+export function buildContributions(sessions, { weeks = 26, start = HEAT_START, now = new Date() } = {}) {
   // Soma de focus_seconds por dia (só sessões concluídas com fim registrado).
   const byDay = new Map()
   for (const s of sessions || []) {
@@ -45,7 +48,18 @@ export function buildContributions(sessions, { weeks = 26, now = new Date() } = 
   const wd = isoWeekday(now) // segunda=0 … domingo=6
   const todayMidUTC = Date.UTC(ty, tm - 1, td, 3) // meia-noite local de hoje, em UTC
   const mondayThisWeek = todayMidUTC - wd * DAY_MS
-  const startUTC = mondayThisWeek - (weeks - 1) * 7 * DAY_MS
+  let startUTC
+  if (start) {
+    // Ancora numa data fixa: começa na segunda-feira da semana que contém `start`,
+    // e o nº de semanas cresce sozinho conforme o tempo passa.
+    const [sy, sm, sd] = start.split('-').map(Number)
+    const startMidUTC = Date.UTC(sy, sm - 1, sd, 3)
+    const startMonday = startMidUTC - isoWeekday(new Date(startMidUTC)) * DAY_MS
+    weeks = Math.max(1, Math.round((mondayThisWeek - startMonday) / (7 * DAY_MS)) + 1)
+    startUTC = startMonday
+  } else {
+    startUTC = mondayThisWeek - (weeks - 1) * 7 * DAY_MS
+  }
 
   const columns = []
   const monthLabels = []
