@@ -1,4 +1,4 @@
-import { db } from '../db/db.js'
+import { db, getSetting } from '../db/db.js'
 
 /**
  * Cliente do Worker (ESPEC §5). Princípio local-first: escritas vão primeiro
@@ -65,12 +65,18 @@ export const api = {
   getGoals: () => req('/goals'),
   getNotes: () => req('/notes'),
   getSessions: () => req('/sessions'),
+  getTasks: () => req('/tasks'),
 
   // ---- IA (loading prolongado é esperado aqui; chave = secret do Worker) ----
-  enrich: ({ text, course_id, images }) =>
-    req('/ai/enrich', { method: 'POST', body: { text, course_id, images } }),
-  weeklySummary: (notes) =>
-    req('/ai/weekly-summary', { method: 'POST', body: { notes } }),
+  // `provider` é a preferência local do app (toggle em Configurações); o Worker despacha.
+  enrich: async ({ text, course_id, images }) => {
+    const provider = await getSetting('ai_provider', 'gemini')
+    return req('/ai/enrich', { method: 'POST', body: { text, course_id, images, provider } })
+  },
+  weeklySummary: async (notes) => {
+    const provider = await getSetting('ai_provider', 'gemini')
+    return req('/ai/weekly-summary', { method: 'POST', body: { notes, provider } })
+  },
 
   // ---- Notion ----
   notion: {
@@ -111,9 +117,13 @@ export async function flushOutbox() {
           body: item.payload
         })
         await db.outbox.delete(item.seq)
-      } catch {
-        // mantém na fila; tenta de novo no próximo flush
-        break
+      } catch (e) {
+        // Rede caiu / servidor inalcançável (fetch lança TypeError): para e re-tenta tudo depois.
+        if (!navigator.onLine || e?.name === 'TypeError') break
+        // Erro HTTP específico DESTE item (ex.: FK de curso ainda não sincronizado): não bloqueia
+        // a fila — mantém o item para a próxima rodada e segue, deixando os independentes passarem.
+        console.warn('outbox: item rejeitado, pulando para não travar a fila', item.entity, item.op, e?.message)
+        continue
       }
     }
   } finally {
@@ -126,6 +136,7 @@ const OUTBOX_ROUTES = {
   'note:upsert': '/notes',
   'course:upsert': '/courses',
   'goal:upsert': '/goals',
+  'task:upsert': '/tasks',
   'session:upsert': '/sessions/sync',
   'session:delete': { method: 'DELETE', path: (item) => `/sessions/${item.ref_id}` }
 }

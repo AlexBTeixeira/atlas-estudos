@@ -7,6 +7,7 @@ import Dashboard from './screens/Dashboard.jsx'
 import Courses from './screens/Courses.jsx'
 import CourseDetail from './screens/CourseDetail.jsx'
 import SessionScreen from './screens/Session.jsx'
+import Calendar from './screens/Calendar.jsx'
 import Notes from './screens/Notes.jsx'
 import NoteDetail from './screens/NoteDetail.jsx'
 import Settings from './screens/Settings.jsx'
@@ -15,6 +16,7 @@ const SCREENS = {
   today: Dashboard,
   courses: Courses,
   session: SessionScreen,
+  calendar: Calendar,
   notes: Notes,
   more: Settings
 }

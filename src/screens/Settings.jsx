@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getSetting, setSetting } from '../db/db.js'
-import { updateCourse, pullFromServer, wipeLocalData } from '../db/repo.js'
+import { updateCourse, pullFromServer, pushAllToServer, wipeLocalData } from '../db/repo.js'
 import { getAppToken, setAppToken } from '../api/client.js'
 import { ACHIEVEMENTS } from '../lib/gamification.js'
 import { exportBackup, importBackup } from '../lib/backup.js'
@@ -12,13 +12,16 @@ import CategoryGlyph from '../components/CategoryGlyph.jsx'
 export default function Settings() {
   const { theme, changeTheme, headerNav, setHeaderNav, notify } = useApp()
   const [interval, setInterval] = useState(3000)
+  const [aiProvider, setAiProvider] = useState('gemini')
   const [token, setToken] = useState('')
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true)
+  const [resyncing, setResyncing] = useState(false)
   const unlocked = useLiveQuery(() => db.achievements.toArray(), [], [])
   const pending = useLiveQuery(() => db.outbox.count(), [], 0)
   const unlockedSet = new Set((unlocked || []).map((a) => a.id))
 
   useEffect(() => { getSetting('auto_save_interval', 3000).then((v) => setInterval(Number(v) || 3000)) }, [])
+  useEffect(() => { getSetting('ai_provider', 'gemini').then((v) => setAiProvider(v === 'claude' ? 'claude' : 'gemini')) }, [])
   useEffect(() => { setToken(getAppToken()) }, [])
   useEffect(() => {
     const on = () => setOnline(true), off = () => setOnline(false)
@@ -31,6 +34,17 @@ export default function Settings() {
     setAppToken(token.trim())
     notify(token.trim() ? 'Token salvo.' : 'Token removido.')
     pullFromServer() // valida o token e limpa o banner de 401 na hora
+  }
+
+  async function resyncAll() {
+    if (resyncing) return
+    setResyncing(true)
+    try {
+      const n = await pushAllToServer()
+      notify(`Reenviado: ${n.courses} cursos, ${n.notes} notas, ${n.goals} metas, ${n.sessions} sessões.`)
+    } catch (e) {
+      notify('Falha ao reenviar: ' + (e?.message || e))
+    } finally { setResyncing(false) }
   }
 
   async function wipeLocal() {
@@ -55,6 +69,12 @@ export default function Settings() {
     const n = Math.max(1000, Number(v) || 3000)
     setInterval(n)
     await setSetting('auto_save_interval', n)
+  }
+
+  async function changeProvider(p) {
+    setAiProvider(p)
+    await setSetting('ai_provider', p)
+    notify(p === 'claude' ? 'IA: Claude (Haiku 4.5).' : 'IA: Gemini.')
   }
 
   return (
@@ -91,6 +111,17 @@ export default function Settings() {
             <span style={{ width: 22, height: 22, borderRadius: 999, background: '#fff', boxShadow: 'var(--shadow-card)' }} />
           </PressableScale>
         </div>
+
+        {/* Provedor de IA (enriquecimento, tags, título, resumo semanal) */}
+        <MetaLabel>Provedor de IA</MetaLabel>
+        <div style={{ display: 'flex', gap: 'var(--space-xs)', margin: '8px 0 8px' }}>
+          {[['gemini', 'Gemini'], ['claude', 'Claude · Haiku 4.5']].map(([k, label]) => (
+            <PressableScale key={k} onClick={() => changeProvider(k)} className="chip" data-active={aiProvider === k} style={{ flex: 1, justifyContent: 'center' }}>{label}</PressableScale>
+          ))}
+        </div>
+        <p className="t-body tsec" style={{ margin: '0 0 var(--space-lg)' }}>
+          Escolhe qual modelo enriquece as notas. Cada provedor usa sua própria chave no servidor (Worker Secret); o app só envia a sua escolha, nunca a chave.
+        </p>
 
         {/* Autosave */}
         <MetaLabel>Autosave da captura</MetaLabel>
@@ -133,6 +164,14 @@ export default function Settings() {
             <MetaLabel>{pending > 0 ? `${pending} ALTERAÇÕES PENDENTES` : 'TUDO SINCRONIZADO'}</MetaLabel>
           </div>
         </div>
+        <div className="card" style={{ padding: 'var(--space-md)', margin: '0 0 var(--space-lg)' }}>
+          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+            Reenvia todos os dados locais ao servidor, na ordem certa (cursos primeiro). Use se o servidor foi resetado ou se notas estão presas sem sincronizar.
+          </p>
+          <PressableScale onClick={resyncAll} className="btn btn-ghost btn-block" disabled={resyncing || !online} style={{ opacity: resyncing || !online ? 0.6 : 1 }}>
+            {resyncing ? 'Reenviando…' : 'Reenviar tudo ao servidor'}
+          </PressableScale>
+        </div>
 
         {/* Backup local */}
         <MetaLabel>Backup dos dados</MetaLabel>
@@ -165,7 +204,7 @@ export default function Settings() {
         <div className="card" style={{ padding: 'var(--space-md)', marginBottom: 'var(--space-lg)' }}>
           <MetaLabel>Segurança</MetaLabel>
           <p className="t-body tsec" style={{ margin: '8px 0 0' }}>
-            As chaves do Gemini e do Notion ficam no servidor (Worker Secrets) e nunca trafegam para este app.
+            As chaves do Gemini, do Claude (Anthropic) e do Notion ficam no servidor (Worker Secrets) e nunca trafegam para este app.
           </p>
         </div>
 

@@ -18,11 +18,13 @@ npm run db:init          # aplica worker/schema.sql no D1 local
 npm run db:init:remote   # aplica no D1 remoto
 npm run db:migrate       # aplica worker/migrations/0001_course_fields.sql (D1 local)
 npm run db:migrate:remote# idem no D1 remoto — rode UMA vez por banco já existente
+npm run db:migrate2      # aplica worker/migrations/0002_tasks.sql (tabela tasks) — D1 local
+npm run db:migrate2:remote# idem no D1 remoto — idempotente (CREATE TABLE IF NOT EXISTS)
 ```
 
-Migrações: `worker/schema.sql` só cria tabelas novas (`CREATE TABLE IF NOT EXISTS`), não altera tabelas existentes. Para bancos já criados, rode os arquivos de `worker/migrations/` (ex.: campos extra de curso). Em banco novo, `db:init` já traz tudo.
+Migrações: `worker/schema.sql` só cria tabelas novas (`CREATE TABLE IF NOT EXISTS`), não altera tabelas existentes. Para bancos já criados, rode os arquivos de `worker/migrations/` (ex.: `0001` campos extra de curso; `0002` tabela `tasks`/Agenda — idempotente). Em banco novo, `db:init` já traz tudo.
 
-Não há suíte de testes nem linter configurados. Dev workflow: dois terminais (Worker + Vite). Sem o Worker o app abre, funciona offline e grava local (Dexie); IA e Notion exigem o Worker com `GEMINI_API_KEY` e `NOTION_API_KEY` como secrets (ou `worker/.dev.vars` em dev).
+Não há suíte de testes nem linter configurados. Dev workflow: dois terminais (Worker + Vite). Sem o Worker o app abre, funciona offline e grava local (Dexie); IA e Notion exigem o Worker com as chaves como secrets (ou `worker/.dev.vars` em dev). A IA tem dois provedores selecionáveis pela UI (toggle em Configurações → setting `ai_provider`): **Gemini** (`GEMINI_API_KEY`) e **Claude/Anthropic** (`ANTHROPIC_API_KEY`, modelo default `claude-haiku-4-5`). O cliente envia só a escolha (`provider`) no corpo da requisição; nunca a chave. Notion usa `NOTION_API_KEY`.
 
 Migração de dados antigos (notes_history.json):
 ```bash
@@ -38,7 +40,7 @@ Fluxo de escrita: UI → `src/db/repo.js` grava em Dexie (instantâneo, offline)
 
 Fluxo de leitura/sync (`pullFromServer` em `src/db/repo.js`): no boot, ao reconectar, e em `visibilitychange`, primeiro empurra o outbox, depois baixa courses/goals/notes/sessions e funde por `updated_at`. **Regra crítica:** uma `study_session` local em `running`/`paused` nunca é sobrescrita pela versão do servidor (cronômetro em andamento prevalece).
 
-**Segurança das chaves de API (não-negociável):** as chaves Gemini e Notion são **Worker Secrets**. Nunca aceitar campo de API key na UI, nunca expor endpoint `/api/settings/keys`, nunca colocar a chave em request do cliente. O cliente só conhece `/api/ai/enrich` e `/api/notion/*`; tudo é proxiado.
+**Segurança das chaves de API (não-negociável):** as chaves Gemini, Anthropic (Claude) e Notion são **Worker Secrets**. Nunca aceitar campo de API key na UI, nunca expor endpoint `/api/settings/keys`, nunca colocar a chave em request do cliente. O cliente só conhece `/api/ai/enrich` e `/api/notion/*` (e manda no máximo `provider`, que é só a escolha do modelo, não uma chave); tudo é proxiado.
 
 **Acesso à API (gate de token):** o Worker tem um portão opcional. Se o segredo `APP_ACCESS_TOKEN` estiver configurado (`wrangler secret put APP_ACCESS_TOKEN`), todo `/api/*` exige `Authorization: Bearer <token>` (ou cookie `atlas_token`). O cliente guarda esse token em `localStorage` (`atlas_token`, via `getAppToken/setAppToken` em `src/api/client.js`, configurável em Configurações). **Isto NÃO viola a regra acima:** é um token de acesso ao *próprio* app, não uma chave de terceiros. Sem o segredo, a API fica aberta (dev). Em produção, defina também `APP_ORIGIN` (trava CORS) e `AI_RATE_LIMIT` (rate limit do proxy de IA). O proxy de IA tem teto de entrada (`MAX_ENRICH_CHARS`) e os erros são sanitizados (detalhe vai ao log do Worker, não ao cliente).
 
@@ -49,9 +51,10 @@ Fluxo de leitura/sync (`pullFromServer` em `src/db/repo.js`): no boot, ao recone
 - `src/db/repo.js` — repositório local-first: toda mutação passa por aqui (grava local, enfileira, dispara `recomputeGamification`).
 - `src/lib/gamification.js` — regras de XP (1 XP/min focado), streak (≥1 sessão completa por dia), conquistas. Computada no cliente sobre Dexie; o Worker tem `/stats` que recomputa equivalente sobre D1.
 - `src/lib/time.js` — semana ISO em `America/Sao_Paulo` (segunda=início). Use sempre estes helpers para janelas semanais; o Worker faz uma aproximação UTC-3 inline em `computeStats`.
-- `src/state/store.jsx` — estado global leve (sem Redux/Zustand): abas, overlays, tema, fila de celebrações, bootstrap. Telas via mapa `SCREENS` em `App.jsx` (não há router).
-- `worker/src/index.ts` — roteador único `fetch()`. Path não-`/api` cai em `env.ASSETS.fetch(req)` (SPA fallback). Helpers `upsertCourse/Goal/Note/Session` aplicam last-write-wins via `ON CONFLICT DO UPDATE … WHERE excluded.updated_at >= notes.updated_at`.
-- `worker/src/ai.ts` — proxy Gemini. **Chunking obrigatório >15k chars** (parágrafos `\n\n`; se um parágrafo estoura, frases `(?<=[.!?])\s+`). Modelo default `gemini-2.5-flash-lite` (NÃO 2.0). Marcadores `___IMAGE_MARKER_X___` devem ser preservados intactos pelo prompt.
+- `src/lib/tasks.js` — tarefas (datas-limite de provas/trabalhos). Enums `TASK_KINDS`/`TASK_PRIORITIES` (pt-BR); `dueBucket`/`dueMetaLabel`/`compareTasks` operam em **chaves de dia** `'YYYY-MM-DD'` (o `due_date` é o dia local de SP, sem hora) reusando `localDayKey`/`dayDiff` de `time.js`; `splitReminders`/`reminderMessage` alimentam o lembrete in-app. Tela `src/screens/Calendar.jsx` (aba "Agenda", `MonthCalendar.jsx` + lista agrupada Atrasadas/Hoje/Próximos 5 dias/Depois/Sem data) e `src/screens/TaskForm.jsx`. Tarefas seguem o mesmo local-first das notas (Dexie `tasks` v3 ↔ D1 `tasks`, outbox `task:upsert`, hard-delete via tombstone `{id,_deleted}`); `course_id` é opcional. CourseDetail tem seção "Tarefas" do curso.
+- `src/state/store.jsx` — estado global leve (sem Redux/Zustand): abas, overlays, tema, fila de celebrações, bootstrap. Telas via mapa `SCREENS` em `App.jsx` (não há router). **Lembrete in-app de tarefas:** `runTaskReminders` dispara um toast (via `notify`) ao abrir/voltar o foco quando há tarefas atrasadas ou vencendo em ≤5 dias, deduplicado por dia pelo setting `last_task_reminder` (sem notificação de SO/push — só in-app).
+- `worker/src/index.ts` — roteador único `fetch()`. Path não-`/api` cai em `env.ASSETS.fetch(req)` (SPA fallback). Helpers `upsertCourse/Goal/Note/Session/Task` aplicam last-write-wins via `ON CONFLICT DO UPDATE … WHERE excluded.updated_at >= notes.updated_at`.
+- `worker/src/ai.ts` — proxy de IA com dois provedores (`callGemini` / `callClaude`, despachados por `callModel(env, system, user, provider)`; `resolveProvider` cai em `env.AI_PROVIDER` e por fim `'gemini'`). Cada função pública (`enrichText`/`generateTags`/`generateTitle`/`summarizeWeek`) recebe `provider` e checa a chave do provedor escolhido. **Chunking obrigatório >15k chars** (parágrafos `\n\n`; se um parágrafo estoura, frases `(?<=[.!?])\s+`) — herdado do limite do Gemini; com Claude o contexto é maior, mas o chunking é inofensivo. Defaults: Gemini `gemini-2.5-flash-lite` (NÃO 2.0); Claude `claude-haiku-4-5`. Anthropic exige `max_tokens` (8192) e aceita `temperature` no Haiku. Marcadores `___IMAGE_MARKER_X___` devem ser preservados intactos pelo prompt.
 - `worker/src/notion.ts` — porte do `notion_service.py` antigo: parser Markdown→blocos do Notion.
 
 ### Identidade visual Atlas v2 (sóbrio)

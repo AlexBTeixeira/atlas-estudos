@@ -8,6 +8,7 @@ export const NavIcon = ({ name }) => {
     courses: <><path d="M4 5h11a2 2 0 0 1 2 2v12" /><path d="M4 5v12a2 2 0 0 0 2 2h11" /><path d="M8 9h5" /></>,
     session: <><circle cx="12" cy="13" r="7" /><path d="M12 13V9M9 2h6" /></>,
     notes: <><path d="M5 4h10l4 4v12H5z" /><path d="M15 4v4h4M8 13h7M8 16h5" /></>,
+    calendar: <><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 9h17M8 3v4M16 3v4" /></>,
     more: <><circle cx="6" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="18" cy="12" r="1.4" /></>
   }
   return <svg {...common}>{paths[name]}</svg>
@@ -17,6 +18,7 @@ export const NAV_TABS = [
   { key: 'today', label: 'Hoje', icon: 'today' },
   { key: 'courses', label: 'Cursos', icon: 'courses' },
   { key: 'session', label: 'Sessão', icon: 'session' },
+  { key: 'calendar', label: 'Agenda', icon: 'calendar' },
   { key: 'notes', label: 'Notas', icon: 'notes' },
   { key: 'more', label: 'Mais', icon: 'more' }
 ]
@@ -30,7 +32,7 @@ export default function TabBar({ active, onChange }) {
         background: 'color-mix(in srgb, var(--surface) 92%, transparent)',
         backdropFilter: 'blur(12px)',
         borderTop: '1px solid var(--border)',
-        gridTemplateColumns: 'repeat(5, 1fr)',
+        gridTemplateColumns: `repeat(${NAV_TABS.length}, 1fr)`,
         paddingBottom: 'env(safe-area-inset-bottom)'
       }}
     >

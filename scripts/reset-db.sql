@@ -7,6 +7,13 @@ DELETE FROM study_sessions;
 DELETE FROM notes;
 DELETE FROM goals;
 DELETE FROM achievements;
+-- tasks pode não existir em bancos antigos (criada na migração 0002): guarda antes de limpar.
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY, course_id TEXT, title TEXT NOT NULL, notes TEXT, kind TEXT,
+  due_date TEXT, priority TEXT NOT NULL DEFAULT 'media', status TEXT NOT NULL DEFAULT 'pending',
+  completed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT ''
+);
+DELETE FROM tasks;
 DELETE FROM courses;
 
 -- rate_limits pode não existir em bancos antigos: garante antes de limpar.

@@ -53,6 +53,20 @@ CREATE TABLE IF NOT EXISTS notes (
   updated_at     TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tasks (
+  id            TEXT PRIMARY KEY,
+  course_id     TEXT REFERENCES courses(id),   -- opcional: tarefa pode ser geral
+  title         TEXT NOT NULL,
+  notes         TEXT,                            -- descrição opcional
+  kind          TEXT,                            -- prova | trabalho | entrega | leitura | exercicios | outro
+  due_date      TEXT,                            -- 'YYYY-MM-DD' (dia local SP); opcional
+  priority      TEXT NOT NULL DEFAULT 'media',   -- baixa | media | alta
+  status        TEXT NOT NULL DEFAULT 'pending', -- pending | done
+  completed_at  TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS gamification (
   id              INTEGER PRIMARY KEY CHECK (id = 1),
   xp_total        INTEGER NOT NULL DEFAULT 0,
@@ -84,6 +98,9 @@ CREATE INDEX IF NOT EXISTS idx_sessions_ended  ON study_sessions(ended_at);
 CREATE INDEX IF NOT EXISTS idx_notes_course    ON notes(course_id);
 CREATE INDEX IF NOT EXISTS idx_notes_updated   ON notes(updated_at);
 CREATE INDEX IF NOT EXISTS idx_goals_course    ON goals(course_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_due        ON tasks(due_date);
+CREATE INDEX IF NOT EXISTS idx_tasks_course     ON tasks(course_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_status     ON tasks(status);
 
 INSERT OR IGNORE INTO gamification (id, xp_total, streak_count, streak_last_day, updated_at)
 VALUES (1, 0, 0, NULL, datetime('now'));

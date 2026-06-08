@@ -84,8 +84,11 @@ export async function expandPlaceholders(text) {
   const rows = await db.note_images.bulkGet(ids)
   const byId = {}
   rows.forEach((r, idx) => { if (r) byId[ids[idx]] = r.data })
+  // Resolvido → vira o data:URL; não resolvido (ex.: imagem local ausente em outro
+  // dispositivo ou após reset) → texto, nunca um `![]({{id}})` quebrado que faria o
+  // Notion recusar com "Invalid image url".
   return text.replace(/!\[([^\]]*)\]\(\{\{([^}]+)\}\}\)/g, (match, alt, id) =>
-    byId[id] ? `![${alt}](${byId[id]})` : match)
+    byId[id] ? `![${alt}](${byId[id]})` : '*(imagem indisponível neste dispositivo)*')
 }
 
 /**

@@ -20,11 +20,14 @@ database_id = "d24d36d9-0c88-44ed-a6f0-55f8d6ac2716"
 
 # Segredos (NUNCA versionar). Configure com:
 #   wrangler secret put GEMINI_API_KEY
+#   wrangler secret put ANTHROPIC_API_KEY   # Claude (Haiku 4.5). Necessário p/ usar o provedor "claude".
 #   wrangler secret put NOTION_API_KEY
 #   wrangler secret put APP_ACCESS_TOKEN   # trava /api: exige Bearer/cookie igual a este token
 # Variáveis não sensíveis:
 [vars]
 GEMINI_MODEL = "gemini-2.5-flash-lite"
+ANTHROPIC_MODEL = "claude-haiku-4-5"
+AI_PROVIDER = "gemini"   # provedor padrão se o cliente não enviar (o app manda a escolha do toggle)
 NOTION_VERSION = "2022-06-28"
 # APP_ORIGIN: origem permitida em CORS (produção). Ex.: "https://atlas.seu-dominio.com".
 # Vazio/ausente em dev → reflete a origem. Recomendado definir em produção.

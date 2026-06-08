@@ -11,6 +11,9 @@ interface Env {
   ASSETS: Fetcher
   GEMINI_API_KEY: string
   GEMINI_MODEL: string
+  ANTHROPIC_API_KEY: string  // Worker Secret (Claude)
+  ANTHROPIC_MODEL: string    // ex.: claude-haiku-4-5
+  AI_PROVIDER?: string       // provedor padrão se o cliente não enviar ('gemini' | 'claude')
   NOTION_API_KEY: string
   NOTION_VERSION: string
   APP_ACCESS_TOKEN?: string // se definido, exige Bearer/cookie em todo /api (Worker Secret)
@@ -24,6 +27,24 @@ const err = (message: string, status = 500) => json({ error: message }, status)
 const nowISO = () => new Date().toISOString()
 
 const MAX_ENRICH_CHARS = 100_000
+
+/**
+ * Traduz erros do provedor de IA (Gemini/Claude) em resposta clara ao cliente,
+ * em vez de "Erro interno" genérico. Retorna null se não reconhecer (cai no 500).
+ */
+function aiUserError(e: any): { message: string; status: number } | null {
+  const m = String(e?.message || e)
+  if (/não configurada/i.test(m)) {
+    return { message: m, status: 400 } // chave do provedor escolhido ausente no Worker
+  }
+  if (/Gemini 429|RESOURCE_EXHAUSTED|credits are depleted|quota/i.test(m)) {
+    return { message: 'A cota da API do Google (Gemini) se esgotou. Verifique o faturamento no Google AI Studio.', status: 429 }
+  }
+  if (/Claude (429|400|402|403)|rate_limit|billing|insufficient|credit balance/i.test(m)) {
+    return { message: 'A cota/faturamento da API da Anthropic (Claude) está esgotada. Verifique os créditos no console da Anthropic.', status: 429 }
+  }
+  return null
+}
 
 /** Cabeçalhos CORS por requisição. Trava na APP_ORIGIN quando configurada. */
 function corsHeaders(req: Request, env: Env): Record<string, string> {
@@ -114,12 +135,19 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         if (!(await withinRateLimit(env, `enrich:${ip}`, limit))) {
           return err('Muitas solicitações de IA. Aguarde um minuto.', 429)
         }
-        const enriched_text = await enrichText(env, text)
-        const [tags, title] = await Promise.all([
-          generateTags(env, text), // curadoria: 3–5 tags (falha silenciosa)
-          generateTitle(env, text) // título descritivo (falha silenciosa → '')
-        ])
-        return json({ enriched_text, tags, title })
+        const provider = (body as any).provider
+        try {
+          const enriched_text = await enrichText(env, text, provider)
+          const [tags, title] = await Promise.all([
+            generateTags(env, text, provider), // curadoria: 3–5 tags (falha silenciosa)
+            generateTitle(env, text, provider) // título descritivo (falha silenciosa → '')
+          ])
+          return json({ enriched_text, tags, title })
+        } catch (e: any) {
+          const ue = aiUserError(e)
+          if (ue) return err(ue.message, ue.status)
+          throw e // erros desconhecidos caem no catch global (500)
+        }
       }
 
       if (path === '/ai/weekly-summary' && req.method === 'POST') {
@@ -129,8 +157,14 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         if (!(await withinRateLimit(env, `summary:${ip}`, limit))) {
           return err('Muitas solicitações de IA. Aguarde um minuto.', 429)
         }
-        const summary = await summarizeWeek(env, notes)
-        return json({ summary })
+        try {
+          const summary = await summarizeWeek(env, notes, (body as any).provider)
+          return json({ summary })
+        } catch (e: any) {
+          const ue = aiUserError(e)
+          if (ue) return err(ue.message, ue.status)
+          throw e
+        }
       }
 
       // ---------------- Notion ----------------
@@ -174,6 +208,18 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         const id = courseMatch[1]
         if (req.method === 'PATCH') return json(await upsertCourse(env, { ...(body as any), id }))
         if (req.method === 'DELETE') { await env.DB.prepare('UPDATE courses SET archived=1 WHERE id=?').bind(id).run(); return new Response(null, { status: 204 }) }
+      }
+
+      // ---------------- Tarefas ----------------
+      if (path === '/tasks' && req.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT * FROM tasks ORDER BY due_date').all()
+        return json(results)
+      }
+      if (path === '/tasks' && req.method === 'POST') return json(await upsertTask(env, body as any))
+      const taskMatch = path.match(/^\/tasks\/(.+)$/)
+      if (taskMatch && req.method === 'DELETE') {
+        await env.DB.prepare('DELETE FROM tasks WHERE id=?').bind(taskMatch[1]).run()
+        return new Response(null, { status: 204 })
       }
 
       // ---------------- Metas ----------------
@@ -287,6 +333,22 @@ async function upsertNote(env: Env, n: any) {
     n.enriched_text || null, n.tags || '[]', n.notion_page_id || null, n.notion_url || null,
     n.created_at || nowISO(), n.updated_at || nowISO()).run()
   return n
+}
+async function upsertTask(env: Env, t: any) {
+  if (t._deleted) { await env.DB.prepare('DELETE FROM tasks WHERE id=?').bind(t.id).run(); return { ok: true } }
+  await env.DB.prepare(
+    `INSERT INTO tasks (id,course_id,title,notes,kind,due_date,priority,status,completed_at,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, title=excluded.title,
+       notes=excluded.notes, kind=excluded.kind, due_date=excluded.due_date, priority=excluded.priority,
+       status=excluded.status, completed_at=excluded.completed_at, updated_at=excluded.updated_at
+     WHERE excluded.updated_at >= tasks.updated_at`
+  ).bind(
+    t.id || crypto.randomUUID(), t.course_id || null, t.title || 'Sem título', t.notes || null,
+    t.kind || null, t.due_date || null, t.priority || 'media', t.status || 'pending',
+    t.completed_at || null, t.created_at || nowISO(), t.updated_at || nowISO()
+  ).run()
+  return t
 }
 async function upsertSession(env: Env, s: any) {
   await env.DB.prepare(

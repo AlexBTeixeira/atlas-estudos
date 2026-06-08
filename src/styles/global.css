@@ -197,6 +197,49 @@ input, textarea, select { font-family: inherit; color: inherit; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
 
+/* ---------- Agenda: calendário mensal + lista de tarefas ---------- */
+/* Coluna única no telefone (calendário → lista); 2 colunas no desktop. */
+.agenda-grid {
+  display: grid;
+  gap: var(--space-lg);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "cal" "list";
+  align-items: start;
+}
+.agenda-grid > * { min-width: 0; }
+
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-cell {
+  position: relative; min-height: 48px;
+  border-radius: var(--radius-sm); border: 1px solid transparent;
+  background: var(--surface-muted);
+  padding: 4px 0 0 6px;
+  display: flex; flex-direction: column;
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast);
+}
+.cal-cell[data-today] { border-color: var(--brand-fallback); }
+.cal-cell[data-selected] { background: var(--accent-subtle); border-color: var(--border-strong); }
+.cal-dots { margin-top: auto; display: flex; justify-content: center; align-items: center; gap: 3px; padding-bottom: 4px; }
+.cal-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-secondary); }
+.cal-dot[data-empty] { background: transparent; box-shadow: inset 0 0 0 1px var(--text-tertiary); }
+.cal-dot[data-overdue] { background: var(--text); }
+
+/* Círculo de "concluir" da linha de tarefa (degradê só quando concluída = momento especial). */
+.task-check {
+  width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%;
+  border: 1.6px solid var(--border-strong); background: var(--surface);
+  display: grid; place-items: center; color: transparent;
+}
+.task-check[data-done] { background: var(--brand-gradient); border-color: transparent; color: #fff; }
+
+@media (min-width: 900px) {
+  .agenda-grid {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    grid-template-areas: "cal list";
+  }
+  .cal-cell { min-height: 66px; }
+}
+
 /* Grade que vira 2 colunas em telas largas */
 .grid-auto { display: flex; flex-direction: column; gap: var(--space-sm); }
 

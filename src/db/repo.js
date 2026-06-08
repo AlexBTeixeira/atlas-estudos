@@ -20,16 +20,16 @@ export async function pullFromServer() {
   pulling = true
   try {
     await flushOutbox() // sobe pendências antes de baixar (evita sobrescrever local não-sincronizado)
-    let courses, goals, notes, sessions
+    let courses, goals, notes, sessions, tasks
     try {
-      ;[courses, goals, notes, sessions] = await Promise.all([
-        api.getCourses(), api.getGoals(), api.getNotes(), api.getSessions()
+      ;[courses, goals, notes, sessions, tasks] = await Promise.all([
+        api.getCourses(), api.getGoals(), api.getNotes(), api.getSessions(), api.getTasks()
       ])
     } catch {
       return // servidor indisponível: segue 100% local
     }
 
-    await db.transaction('rw', db.courses, db.goals, db.notes, db.study_sessions, async () => {
+    await db.transaction('rw', db.courses, db.goals, db.notes, db.study_sessions, db.tasks, async () => {
       for (const c of courses || []) {
         const local = await db.courses.get(c.id)
         // last-write-wins por updated_at; preserva edição local ainda não sincronizada.
@@ -49,12 +49,41 @@ export async function pullFromServer() {
         if (local && (local.status === 'running' || local.status === 'paused')) continue
         await db.study_sessions.put({ ...s, last_resumed_at: local?.last_resumed_at ?? null })
       }
+
+      for (const t of tasks || []) {
+        const local = await db.tasks.get(t.id)
+        // last-write-wins por updated_at; preserva tarefa local mais recente (ainda no outbox).
+        if (!local || (local.updated_at || '') <= (t.updated_at || '')) await db.tasks.put(t)
+      }
     })
 
     await recomputeGamification()
   } finally {
     pulling = false
   }
+}
+
+/**
+ * Reenvia TODOS os dados locais ao servidor, na ordem de dependência
+ * (cursos → metas/notas → sessões). O outbox só guarda PENDÊNCIAS, então itens já
+ * sincronizados não voltam sozinhos — use isto quando o D1 remoto foi resetado ou
+ * divergiu (ex.: notas falhando com FOREIGN KEY porque o curso não está mais no remoto).
+ * A ordem importa: notas/sessões referenciam o curso por FK, então cursos vão primeiro.
+ * Devolve a contagem reenviada.
+ */
+export async function pushAllToServer() {
+  const [courses, goals, notes, sessions, tasks] = await Promise.all([
+    db.courses.toArray(), db.goals.toArray(), db.notes.toArray(), db.study_sessions.toArray(), db.tasks.toArray()
+  ])
+  for (const c of courses) await enqueue('course', 'upsert', c, c.id)
+  for (const g of goals) await enqueue('goal', 'upsert', g, g.id)
+  for (const n of notes) await enqueue('note', 'upsert', n, n.id)
+  for (const s of sessions) await enqueue('session', 'upsert', s, s.id)
+  for (const t of tasks) await enqueue('task', 'upsert', t, t.id)
+  // 1º flush põe os cursos no remoto; 2º drena notas/sessões/tarefas que estavam presas atrás deles.
+  await flushOutbox()
+  await flushOutbox()
+  return { courses: courses.length, goals: goals.length, notes: notes.length, sessions: sessions.length, tasks: tasks.length }
 }
 
 // ---------------- Cursos ----------------
@@ -145,6 +174,56 @@ export async function deleteNote(id) {
   flushOutbox()
 }
 
+// ---------------- Tarefas (datas-limite / Agenda) ----------------
+export async function createTask({
+  title, course_id = null, kind = null, due_date = null, priority = 'media', notes = null
+}) {
+  const row = {
+    id: uid(),
+    title: (title || '').trim() || 'Sem título',
+    course_id: course_id || null,
+    kind: kind || null,
+    due_date: due_date || null,
+    priority: priority || 'media',
+    notes: notes || null,
+    status: 'pending', completed_at: null,
+    created_at: nowISO(), updated_at: nowISO()
+  }
+  await db.tasks.put(row)
+  await enqueue('task', 'upsert', row, row.id)
+  flushOutbox()
+  return row
+}
+
+export async function updateTask(id, patch) {
+  const cur = await db.tasks.get(id)
+  if (!cur) return
+  const row = { ...cur, ...patch, updated_at: nowISO() }
+  await db.tasks.put(row)
+  await enqueue('task', 'upsert', row, id)
+  flushOutbox()
+  return row
+}
+
+/** Alterna concluída ⇆ pendente (registra/limpa completed_at). */
+export async function toggleTaskDone(id) {
+  const cur = await db.tasks.get(id)
+  if (!cur) return
+  const done = cur.status !== 'done'
+  return updateTask(id, { status: done ? 'done' : 'pending', completed_at: done ? nowISO() : null })
+}
+
+/** Atalho de "alterar a data" (reagendar). */
+export async function rescheduleTask(id, due_date) {
+  return updateTask(id, { due_date: due_date || null })
+}
+
+export async function deleteTask(id) {
+  await db.tasks.delete(id)
+  await enqueue('task', 'upsert', { id, _deleted: true }, id)
+  flushOutbox()
+}
+
 // ---------------- Sessões ----------------
 async function persistSession(row) {
   await db.study_sessions.put(row)
@@ -204,10 +283,10 @@ export async function completeSession(id, note_id = null) {
  * Use para "começar do zero" — combine com o reset do D1 (npm run db:reset[:remote]).
  */
 export async function wipeLocalData() {
-  await db.transaction('rw', db.courses, db.goals, db.study_sessions, db.notes, db.achievements, db.outbox, db.gamification, db.note_images, async () => {
+  await db.transaction('rw', db.courses, db.goals, db.study_sessions, db.notes, db.achievements, db.outbox, db.gamification, db.note_images, db.tasks, async () => {
     await Promise.all([
       db.courses.clear(), db.goals.clear(), db.study_sessions.clear(),
-      db.notes.clear(), db.achievements.clear(), db.outbox.clear(), db.note_images.clear()
+      db.notes.clear(), db.achievements.clear(), db.outbox.clear(), db.note_images.clear(), db.tasks.clear()
     ])
     await db.gamification.put({ id: 1, xp_total: 0, streak_count: 0, streak_last_day: null, updated_at: nowISO() })
   })

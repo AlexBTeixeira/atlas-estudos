@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { db, uid, ensureGamification, getSetting, setSetting } from '../db/db.js'
 import { pullFromServer } from '../db/repo.js'
+import { localDayKey } from '../lib/time.js'
+import { splitReminders, reminderMessage } from '../lib/tasks.js'
 
 /**
  * Estado global leve (sem libs pesadas): navegação por abas + overlays,
@@ -82,6 +84,28 @@ export function AppProvider({ children }) {
     if (!message) return
     setToasts((q) => [...q, { id: uid(), type: 'message', message }])
   }, [])
+
+  // Lembrete in-app de tarefas atrasadas / vencendo nos próximos dias. Deduplicado
+  // por dia (setting `last_task_reminder`) para não repetir a cada foco/abertura.
+  const runTaskReminders = useCallback(async () => {
+    try {
+      const todayKey = localDayKey()
+      if (await getSetting('last_task_reminder', null) === todayKey) return
+      const msg = reminderMessage(splitReminders(await db.tasks.toArray(), todayKey))
+      if (!msg) return
+      notify(msg)
+      await setSetting('last_task_reminder', todayKey)
+    } catch {}
+  }, [notify])
+
+  // Dispara ao abrir (dá folga p/ o pull do bootstrap trazer tarefas) e ao voltar o foco.
+  useEffect(() => {
+    if (!ready) return
+    const t = setTimeout(() => runTaskReminders(), 800)
+    const onVisible = () => { if (document.visibilityState === 'visible') runTaskReminders() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', onVisible) }
+  }, [ready, runTaskReminders])
 
   const openCourse = useCallback((id) => setOverlay({ type: 'course', id }), [])
   const openNote = useCallback((id) => setOverlay({ type: 'note', id }), [])

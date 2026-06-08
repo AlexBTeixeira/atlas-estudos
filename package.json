@@ -14,6 +14,8 @@
     "db:init:remote": "wrangler d1 execute atlas-estudos --file=worker/schema.sql --remote --config=worker/wrangler.toml",
     "db:migrate": "wrangler d1 execute atlas-estudos --file=worker/migrations/0001_course_fields.sql --config=worker/wrangler.toml",
     "db:migrate:remote": "wrangler d1 execute atlas-estudos --file=worker/migrations/0001_course_fields.sql --remote --config=worker/wrangler.toml",
+    "db:migrate2": "wrangler d1 execute atlas-estudos --file=worker/migrations/0002_tasks.sql --config=worker/wrangler.toml",
+    "db:migrate2:remote": "wrangler d1 execute atlas-estudos --file=worker/migrations/0002_tasks.sql --remote --config=worker/wrangler.toml",
     "db:reset": "wrangler d1 execute atlas-estudos --file=scripts/reset-db.sql --config=worker/wrangler.toml",
     "db:reset:remote": "wrangler d1 execute atlas-estudos --file=scripts/reset-db.sql --remote --config=worker/wrangler.toml"
   },

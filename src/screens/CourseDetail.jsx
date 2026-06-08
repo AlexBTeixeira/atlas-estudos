@@ -1,16 +1,18 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db.js'
-import { createGoal, deleteGoal, updateGoal, archiveCourse, updateCourse } from '../db/repo.js'
+import { createGoal, deleteGoal, updateGoal, archiveCourse, updateCourse, createTask, updateTask, toggleTaskDone, deleteTask } from '../db/repo.js'
 import { weeklyGoalProgress } from '../lib/gamification.js'
 import { formatDuration, relativeFromNow } from '../lib/time.js'
 import { kindLabel, statusLabel, normalizeUrl, COURSE_STATUSES } from '../lib/courses.js'
+import { dueMetaLabel, compareTasks, taskKindLabel } from '../lib/tasks.js'
 import { useApp } from '../state/store.jsx'
 import { MetaLabel, PressableScale, inputStyle } from '../components/primitives.jsx'
 import CategoryGlyph from '../components/CategoryGlyph.jsx'
 import ProgressRing from '../components/ProgressRing.jsx'
 import Sheet from '../components/Sheet.jsx'
 import CourseForm from './CourseForm.jsx'
+import TaskForm from './TaskForm.jsx'
 import Overlay from '../components/Overlay.jsx'
 
 export default function CourseDetail({ id, onClose }) {
@@ -26,9 +28,12 @@ export default function CourseDetail({ id, onClose }) {
     () => db.notes.where('course_id').equals(id).reverse().sortBy('updated_at'),
     [id], []
   )
+  const tasks = useLiveQuery(() => db.tasks.where('course_id').equals(id).toArray(), [id], [])
 
   const [sheet, setSheet] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const [taskFormOpen, setTaskFormOpen] = useState(false)
+  const [editingTask, setEditingTask] = useState(null)
   const [editingGoal, setEditingGoal] = useState(null) // meta em edição (null = nova)
   const [kind, setKind] = useState('minutes_per_week')
   const [target, setTarget] = useState('')
@@ -153,6 +158,35 @@ export default function CourseDetail({ id, onClose }) {
         Iniciar sessão neste curso
       </PressableScale>
 
+      {/* Tarefas do curso (datas-limite) */}
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <h2 className="t-sectionTitle" style={{ margin: '0 0 var(--space-sm)' }}>Tarefas</h2>
+        <PressableScale onClick={() => { setEditingTask(null); setTaskFormOpen(true) }} className="chip">+ Tarefa</PressableScale>
+      </div>
+      {(tasks?.length ?? 0) === 0 ? (
+        <p className="t-body tsec" style={{ marginBottom: 'var(--space-lg)' }}>Nenhuma tarefa neste curso.</p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-xs)', marginBottom: 'var(--space-lg)' }}>
+          {tasks.slice().sort(sortCourseTasks).map((t) => {
+            const done = t.status === 'done'
+            return (
+              <div key={t.id} className="card interactive" style={{ padding: 'var(--space-sm) var(--space-md)', display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
+                <PressableScale onClick={() => toggleTaskDone(t.id)} aria-label={done ? 'Reabrir' : 'Concluir'} className="task-check" data-done={done || undefined}>
+                  {done && (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M4 12l5 5L20 6" /></svg>
+                  )}
+                </PressableScale>
+                <PressableScale as="div" onClick={() => { setEditingTask(t); setTaskFormOpen(true) }} style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', textAlign: 'left' }}>
+                  <div className="t-bodyEmphasis" style={{ overflowWrap: 'anywhere', textDecoration: done ? 'line-through' : 'none', opacity: done ? 0.6 : 1 }}>{t.title}</div>
+                  {taskKindLabel(t.kind) && <MetaLabel>{taskKindLabel(t.kind)}</MetaLabel>}
+                </PressableScale>
+                <span className="t-meta tter" style={{ flexShrink: 0 }}>{dueMetaLabel(t.due_date)}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
       {/* Notas do curso */}
       <h2 className="t-sectionTitle" style={{ margin: '0 0 var(--space-sm)' }}>Notas</h2>
       {(notes?.length ?? 0) === 0 ? (
@@ -224,6 +258,24 @@ export default function CourseDetail({ id, onClose }) {
         initial={course}
         onSubmit={(values) => updateCourse(id, values)}
       />
+
+      <TaskForm
+        open={taskFormOpen}
+        onClose={() => { setTaskFormOpen(false); setEditingTask(null) }}
+        initial={editingTask}
+        defaultCourseId={id}
+        onSubmit={(values) => (editingTask ? updateTask(editingTask.id, values) : createTask(values))}
+        onToggleDone={toggleTaskDone}
+        onDelete={deleteTask}
+      />
     </Overlay>
   )
+}
+
+/** Pendentes primeiro (por data/prioridade), concluídas por último. */
+function sortCourseTasks(a, b) {
+  const ad = a.status === 'done' ? 1 : 0
+  const bd = b.status === 'done' ? 1 : 0
+  if (ad !== bd) return ad - bd
+  return compareTasks(a, b)
 }

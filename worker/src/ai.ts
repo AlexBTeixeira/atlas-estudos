@@ -53,6 +53,31 @@ function splitIntoChunks(text: string): string[] {
   return chunks
 }
 
+/* ----------- Provedores de IA (Gemini ↔ Claude), toggle pela plataforma ----------- */
+// O cliente envia `provider` no corpo da requisição (preferência local do app).
+// As chaves continuam Worker Secrets — nada de chave de terceiros no cliente (§2).
+const ANTHROPIC_MODEL_DEFAULT = 'claude-haiku-4-5'
+
+export type Provider = 'gemini' | 'claude'
+
+/** Normaliza a escolha: corpo da requisição > env.AI_PROVIDER > 'gemini'. */
+function resolveProvider(env: any, provider?: string): Provider {
+  const p = (provider || env.AI_PROVIDER || 'gemini').toString().toLowerCase()
+  return p === 'claude' || p === 'anthropic' ? 'claude' : 'gemini'
+}
+
+/** Há chave configurada para o provedor escolhido? */
+function hasKey(env: any, provider?: string): boolean {
+  return resolveProvider(env, provider) === 'claude' ? !!env.ANTHROPIC_API_KEY : !!env.GEMINI_API_KEY
+}
+
+/** Mensagem de chave ausente, específica do provedor. */
+function missingKeyError(env: any, provider?: string): string {
+  return resolveProvider(env, provider) === 'claude'
+    ? 'ANTHROPIC_API_KEY não configurada (wrangler secret put ANTHROPIC_API_KEY)'
+    : 'GEMINI_API_KEY não configurada (wrangler secret put GEMINI_API_KEY)'
+}
+
 async function callGemini(env: any, system: string, user: string): Promise<string> {
   const model = env.GEMINI_MODEL || 'gemini-2.5-flash-lite'
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`
@@ -72,8 +97,39 @@ async function callGemini(env: any, system: string, user: string): Promise<strin
   return out
 }
 
-export async function enrichText(env: any, text: string): Promise<string> {
-  if (!env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY não configurada (wrangler secret put GEMINI_API_KEY)')
+async function callClaude(env: any, system: string, user: string): Promise<string> {
+  const model = env.ANTHROPIC_MODEL || ANTHROPIC_MODEL_DEFAULT
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: 8192,        // obrigatório na API da Anthropic
+      temperature: 0.7,        // Haiku 4.5 aceita temperature
+      system,
+      messages: [{ role: 'user', content: user }]
+    })
+  })
+  if (!res.ok) throw new Error(`Claude ${res.status}: ${await res.text()}`)
+  const data: any = await res.json()
+  const out = (data?.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('')
+  if (!out) throw new Error('Resposta vazia da IA')
+  return out
+}
+
+/** Despacha para o provedor escolhido. */
+async function callModel(env: any, system: string, user: string, provider?: string): Promise<string> {
+  return resolveProvider(env, provider) === 'claude'
+    ? callClaude(env, system, user)
+    : callGemini(env, system, user)
+}
+
+export async function enrichText(env: any, text: string, provider?: string): Promise<string> {
+  if (!hasKey(env, provider)) throw new Error(missingKeyError(env, provider))
   const chunks = splitIntoChunks(text || '')
   const out: string[] = []
   for (let i = 0; i < chunks.length; i++) {
@@ -81,7 +137,7 @@ export async function enrichText(env: any, text: string): Promise<string> {
       ? '\n\n[NOTA: Este é um trecho de continuação. Mantenha a coerência com o conteúdo anterior.]'
       : ''
     const user = `Anotações originais:${continuation}\n\n${chunks[i]}`
-    out.push(await callGemini(env, SYSTEM_PROMPT, user))
+    out.push(await callModel(env, SYSTEM_PROMPT, user, provider))
   }
   return out.length === 1 ? out[0] : out.join('\n\n')
 }
@@ -104,12 +160,12 @@ function parseTags(raw: string): string[] {
 }
 
 /** Gera 3–5 tags a partir do texto. Falha silenciosa (retorna []) — não bloqueia o enrich. */
-export async function generateTags(env: any, text: string): Promise<string[]> {
-  if (!env.GEMINI_API_KEY) return []
+export async function generateTags(env: any, text: string, provider?: string): Promise<string[]> {
+  if (!hasKey(env, provider)) return []
   const sample = (text || '').slice(0, 6000)
   if (!sample.trim()) return []
   try {
-    return parseTags(await callGemini(env, TAGS_PROMPT, sample))
+    return parseTags(await callModel(env, TAGS_PROMPT, sample, provider))
   } catch { return [] }
 }
 
@@ -131,12 +187,12 @@ function cleanTitle(raw: string): string {
 }
 
 /** Gera um título a partir do texto. Falha silenciosa (retorna '') — não bloqueia o enrich. */
-export async function generateTitle(env: any, text: string): Promise<string> {
-  if (!env.GEMINI_API_KEY) return ''
+export async function generateTitle(env: any, text: string, provider?: string): Promise<string> {
+  if (!hasKey(env, provider)) return ''
   const sample = (text || '').slice(0, 6000)
   if (!sample.trim()) return ''
   try {
-    return cleanTitle(await callGemini(env, TITLE_PROMPT, sample))
+    return cleanTitle(await callModel(env, TITLE_PROMPT, sample, provider))
   } catch { return '' }
 }
 
@@ -146,12 +202,12 @@ Produza em Markdown: um parágrafo curto de visão geral e, em seguida, uma list
 principais temas e conceitos vistos. Tom encorajador e útil. Seja conciso (máx. ~200 palavras).`
 
 /** Resume as notas da semana (array { title, text }) em Markdown. */
-export async function summarizeWeek(env: any, notes: { title?: string; text?: string }[]): Promise<string> {
-  if (!env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY não configurada (wrangler secret put GEMINI_API_KEY)')
+export async function summarizeWeek(env: any, notes: { title?: string; text?: string }[], provider?: string): Promise<string> {
+  if (!hasKey(env, provider)) throw new Error(missingKeyError(env, provider))
   const corpus = (notes || [])
     .map((n) => `### ${n.title || 'Nota'}\n${(n.text || '').slice(0, 3000)}`)
     .join('\n\n')
     .slice(0, 30000)
   if (!corpus.trim()) throw new Error('Sem anotações nesta semana para resumir.')
-  return callGemini(env, WEEKLY_PROMPT, `Anotações da semana:\n\n${corpus}`)
+  return callModel(env, WEEKLY_PROMPT, `Anotações da semana:\n\n${corpus}`, provider)
 }

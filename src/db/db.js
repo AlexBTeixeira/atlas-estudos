@@ -30,6 +30,11 @@ db.version(2).stores({
   note_images: 'id, note_id, created_at'
 })
 
+// v3: tarefas com data-limite (provas/trabalhos/entregas) + Agenda. Espelha o D1 (tasks).
+db.version(3).stores({
+  tasks: 'id, course_id, due_date, status, updated_at, created_at'
+})
+
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2))
 

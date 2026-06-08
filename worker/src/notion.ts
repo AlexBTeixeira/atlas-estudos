@@ -174,8 +174,12 @@ export async function parseMarkdownToBlocks(env: any, content: string): Promise<
           } catch (e: any) {
             blocks.push({ object: 'block', type: 'paragraph', paragraph: { rich_text: richText(`[Imagem: ${alt}] (erro ao fazer upload: ${e.message})`) } })
           }
-        } else {
+        } else if (/^https?:\/\//i.test(url)) {
           blocks.push({ object: 'block', type: 'image', image: { type: 'external', external: { url }, caption: alt ? richText(alt) : [] } })
+        } else {
+          // URL inválida para o Notion (ex.: placeholder {{IMG_id}} não resolvido, blob:, caminho relativo).
+          // Em vez de mandar uma external url inválida (→ 400 "Invalid image url"), cai num texto.
+          blocks.push({ object: 'block', type: 'paragraph', paragraph: { rich_text: richText(`[Imagem indisponível${alt ? `: ${alt}` : ''}]`) } })
         }
         last = 'image'
       }
