@@ -67,6 +67,45 @@ CREATE TABLE IF NOT EXISTS tasks (
   updated_at    TEXT NOT NULL DEFAULT ''
 );
 
+-- Revisão espaçada: questão objetiva E flashcard na mesma tabela (o estado de
+-- agendamento é idêntico nos dois — ver src/lib/srs.js); `kind` separa a apresentação.
+CREATE TABLE IF NOT EXISTS review_items (
+  id               TEXT PRIMARY KEY,
+  note_id          TEXT REFERENCES notes(id) ON DELETE CASCADE,
+  course_id        TEXT,                                          -- desnormalizado p/ filtrar sem join
+  kind             TEXT NOT NULL DEFAULT 'flashcard',             -- question | flashcard
+  front            TEXT NOT NULL,                                 -- enunciado / frente
+  back             TEXT,                                          -- explicação / verso
+  options          TEXT NOT NULL DEFAULT '[]',                    -- JSON: alternativas (só question)
+  answer_index     INTEGER,                                       -- índice da correta (só question)
+  source           TEXT,                                          -- 'ia' | 'manual'
+  due_date         TEXT,                                          -- 'YYYY-MM-DD' (dia local SP)
+  interval_days    INTEGER NOT NULL DEFAULT 0,
+  ease             REAL    NOT NULL DEFAULT 2.5,
+  reps             INTEGER NOT NULL DEFAULT 0,
+  lapses           INTEGER NOT NULL DEFAULT 0,
+  last_grade       INTEGER,                                       -- 0 errei | 1 difícil | 2 médio | 3 fácil
+  last_reviewed_at TEXT,
+  state            TEXT NOT NULL DEFAULT 'new',                   -- new | learning | review
+  suspended        INTEGER NOT NULL DEFAULT 0,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL DEFAULT ''
+);
+
+-- Append-only: uma linha por resposta (alimenta a meta diária de minutos).
+CREATE TABLE IF NOT EXISTS review_logs (
+  id        TEXT PRIMARY KEY,
+  item_id   TEXT NOT NULL,
+  note_id   TEXT,
+  course_id TEXT,
+  kind      TEXT,
+  grade     INTEGER NOT NULL,
+  correct   INTEGER,
+  seconds   INTEGER NOT NULL DEFAULT 0,
+  day       TEXT NOT NULL,
+  rated_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS gamification (
   id              INTEGER PRIMARY KEY CHECK (id = 1),
   xp_total        INTEGER NOT NULL DEFAULT 0,
@@ -101,6 +140,11 @@ CREATE INDEX IF NOT EXISTS idx_goals_course    ON goals(course_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_due        ON tasks(due_date);
 CREATE INDEX IF NOT EXISTS idx_tasks_course     ON tasks(course_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status     ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_review_items_due    ON review_items(due_date);
+CREATE INDEX IF NOT EXISTS idx_review_items_note   ON review_items(note_id);
+CREATE INDEX IF NOT EXISTS idx_review_items_course ON review_items(course_id);
+CREATE INDEX IF NOT EXISTS idx_review_logs_day     ON review_logs(day);
+CREATE INDEX IF NOT EXISTS idx_review_logs_item    ON review_logs(item_id);
 
 INSERT OR IGNORE INTO gamification (id, xp_total, streak_count, streak_last_day, updated_at)
 VALUES (1, 0, 0, NULL, datetime('now'));

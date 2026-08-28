@@ -51,7 +51,12 @@ async function req(path, { method = 'GET', body } = {}) {
       signalAuth(true)
       detail = detail || 'Não autorizado. Defina o token de acesso em Configurações.'
     }
-    throw new Error(`${res.status} ${detail}`.trim())
+    const e = new Error(`${res.status} ${detail}`.trim())
+    // O status vai junto: o outbox precisa distinguir "servidor recusou ESTE
+    // registro" (fica travado, tem de aparecer na tela) de "rede caiu" (tenta depois).
+    e.status = res.status
+    e.detail = detail
+    throw e
   }
   signalAuth(false)
   return res.status === 204 ? null : res.json()
@@ -66,12 +71,26 @@ export const api = {
   getNotes: () => req('/notes'),
   getSessions: () => req('/sessions'),
   getTasks: () => req('/tasks'),
+  getReviewItems: () => req('/review-items'),
+  // Só a janela recente: a meta diária e o streak precisam de meses, não de anos.
+  getReviewLogs: (since) => req('/review-logs' + (since ? `?since=${since}` : '')),
 
   // ---- IA (loading prolongado é esperado aqui; chave = secret do Worker) ----
   // `provider` é a preferência local do app (toggle em Configurações); o Worker despacha.
   enrich: async ({ text, course_id, images }) => {
     const provider = await getSetting('ai_provider', 'gemini')
     return req('/ai/enrich', { method: 'POST', body: { text, course_id, images, provider } })
+  },
+  // Só as tags de um texto (barato) — backfill de notas antigas e fallback do enrich.
+  tags: async (text) => {
+    const provider = await getSetting('ai_provider', 'gemini')
+    return req('/ai/tags', { method: 'POST', body: { text, provider } })
+  },
+  // Questões objetivas + flashcards de UMA nota (chamada mais cara: chunk único,
+  // resposta em JSON). Falha aqui é visível — quem chama precisa poder repetir.
+  reviewItems: async ({ text, title }) => {
+    const provider = await getSetting('ai_provider', 'gemini')
+    return req('/ai/review-items', { method: 'POST', body: { text, title, provider } })
   },
   weeklySummary: async (notes) => {
     const provider = await getSetting('ai_provider', 'gemini')
@@ -96,16 +115,72 @@ export const api = {
 }
 
 /**
- * Outbox: enfileira mutações feitas offline para reenvio (last-write-wins por updated_at).
+ * Outbox: fila de mutações a reenviar (last-write-wins por `updated_at`).
+ *
+ * Cada linha guarda também o resultado da última tentativa (`attempts`,
+ * `last_error`, `last_status`). Sem isso, um registro que o servidor RECUSA —
+ * FK de um curso que não existe lá, tabela de migração não aplicada — fica na
+ * fila para sempre e o contador de "alterações pendentes" trava num número que
+ * nenhum botão de reenviar resolve, sem dizer por quê. Agora o motivo fica
+ * gravado e aparece em Configurações.
  */
+
+/**
+ * Operações em que uma pendência nova TORNA A ANTERIOR LIXO: o payload é a linha
+ * inteira e o servidor resolve por last-write-wins, então guardar as duas só
+ * infla a fila. É o que fazia o autosave da nota (a cada 3 s) virar dezenas de
+ * pendências do mesmo registro.
+ *
+ * `review_item:bulk` e `review_log:insert` ficam de fora de propósito: o `ref_id`
+ * deles é só o primeiro id do lote, não a identidade do conteúdo — coalescer ali
+ * apagaria respostas já dadas.
+ */
+const COALESCE = new Set([
+  'note:upsert', 'course:upsert', 'goal:upsert', 'task:upsert',
+  'session:upsert', 'review_item:upsert'
+])
+
 export async function enqueue(entity, op, payload, ref_id) {
-  await db.outbox.add({ entity, op, payload, ref_id, created_at: new Date().toISOString() })
+  if (ref_id && COALESCE.has(`${entity}:${op}`)) {
+    const previous = await db.outbox.where('ref_id').equals(ref_id).toArray()
+    const doomed = previous.filter((o) => o.entity === entity && o.op === op).map((o) => o.seq)
+    if (doomed.length) await db.outbox.bulkDelete(doomed)
+  }
+  await db.outbox.add({
+    entity, op, payload, ref_id,
+    created_at: new Date().toISOString(),
+    attempts: 0, last_error: null, last_status: null, last_attempt_at: null
+  })
+}
+
+/**
+ * Uma pendência está TRAVADA (não é só azar de rede) quando o servidor a recusou
+ * por mérito — 4xx: FK ausente, migração não aplicada, token inválido — ou quando
+ * insiste em falhar por 5xx três vezes seguidas.
+ *
+ * A distinção importa porque o Vite em dev (e um 5xx passageiro em produção)
+ * responde 500 quando o Worker está fora do ar: sem ela, ficar com o Worker
+ * desligado marcaria a fila inteira como "travada" e o alarme perderia o sentido.
+ */
+export function isBlocked(row) {
+  const attempts = row?.attempts || 0
+  if (!attempts) return false
+  const s = row.last_status ?? row.status ?? 0
+  return (s >= 400 && s < 500 && s !== 429) || attempts >= 3
 }
 
 let flushing = false
+
+/**
+ * Empurra a fila. Devolve um resumo (`{ sent, stuck, pending, offline, skipped }`)
+ * para a UI poder dizer a verdade — "reenviado" quando nada subiu era metade do
+ * problema.
+ */
 export async function flushOutbox() {
-  if (flushing || !navigator.onLine) return
+  if (flushing) return { skipped: true, sent: 0, stuck: 0, pending: await db.outbox.count() }
+  if (!navigator.onLine) return { offline: true, sent: 0, stuck: 0, pending: await db.outbox.count() }
   flushing = true
+  let sent = 0, stuck = 0, offline = false
   try {
     const items = await db.outbox.orderBy('seq').toArray()
     for (const item of items) {
@@ -117,18 +192,82 @@ export async function flushOutbox() {
           body: item.payload
         })
         await db.outbox.delete(item.seq)
+        sent++
       } catch (e) {
-        // Rede caiu / servidor inalcançável (fetch lança TypeError): para e re-tenta tudo depois.
-        if (!navigator.onLine || e?.name === 'TypeError') break
-        // Erro HTTP específico DESTE item (ex.: FK de curso ainda não sincronizado): não bloqueia
-        // a fila — mantém o item para a próxima rodada e segue, deixando os independentes passarem.
-        console.warn('outbox: item rejeitado, pulando para não travar a fila', item.entity, item.op, e?.message)
-        continue
+        // Rede caiu / servidor inalcançável (fetch lança TypeError, sem status):
+        // para e re-tenta tudo depois, sem marcar ninguém como recusado.
+        if (!navigator.onLine || e?.name === 'TypeError' || !e?.status) { offline = true; break }
+        const next = {
+          attempts: (item.attempts || 0) + 1,
+          last_error: e.detail || e.message || 'Erro desconhecido',
+          last_status: e.status,
+          last_attempt_at: new Date().toISOString()
+        }
+        await db.outbox.update(item.seq, next)
+        if (isBlocked(next)) stuck++
+        // 429 = rate limit: insistir com os outros só piora. Para e volta depois.
+        if (e.status === 429) { offline = true; break }
+        // Erro DESTE registro: não bloqueia a fila — fica guardado COM O MOTIVO
+        // e os independentes seguem passando.
+        console.warn('outbox: registro recusado pelo servidor', item.entity, item.op, e?.message)
       }
     }
   } finally {
     flushing = false
   }
+  return { sent, stuck, offline, pending: await db.outbox.count() }
+}
+
+/** Rótulo humano de uma pendência (usado na lista de Configurações). */
+const ENTITY_LABEL = {
+  note: 'Nota', course: 'Curso', goal: 'Meta', task: 'Tarefa',
+  session: 'Sessão', review_item: 'Revisão', review_log: 'Resposta'
+}
+
+/**
+ * Fotografia da fila para a tela: o que está esperando e, principalmente, o que
+ * o servidor RECUSOU e por quê. É a resposta para "diz que tem 6 pendentes e o
+ * botão de reenviar não muda o número".
+ */
+export async function outboxSnapshot(limit = 60) {
+  const rows = await db.outbox.orderBy('seq').limit(limit).toArray()
+  return rows.map((r) => {
+    const p = r.payload || {}
+    const lote = Array.isArray(p.items) ? p.items.length : Array.isArray(p.logs) ? p.logs.length : 0
+    const title = p.title || p.name || p.front || (lote ? `${lote} registros` : r.ref_id || '')
+    return {
+      seq: r.seq,
+      entity: r.entity,
+      op: r.op,
+      label: ENTITY_LABEL[r.entity] || r.entity,
+      title: String(title).slice(0, 90),
+      deleted: !!p._deleted,
+      attempts: r.attempts || 0,
+      status: r.last_status || null,
+      error: r.last_error || null,
+      blocked: isBlocked(r),
+      created_at: r.created_at
+    }
+  })
+}
+
+/**
+ * Descarta pendências (por `seq`). NÃO apaga nada do banco local: só desiste de
+ * reenviar aquele registro — o dado continua aqui e volta para a fila no próximo
+ * "Reenviar tudo ao servidor".
+ */
+export async function discardOutbox(seqs) {
+  const list = Array.isArray(seqs) ? seqs : [seqs]
+  await db.outbox.bulkDelete(list)
+  return list.length
+}
+
+/** Descarta só o que está travado de verdade (ver `isBlocked`). */
+export async function discardStuckOutbox() {
+  const rows = await db.outbox.filter((r) => isBlocked(r)).toArray()
+  if (!rows.length) return 0
+  await db.outbox.bulkDelete(rows.map((r) => r.seq))
+  return rows.length
 }
 
 // Mapa entidade:op → rota do Worker (§5).
@@ -137,6 +276,9 @@ const OUTBOX_ROUTES = {
   'course:upsert': '/courses',
   'goal:upsert': '/goals',
   'task:upsert': '/tasks',
+  'review_item:upsert': '/review-items',
+  'review_item:bulk': '/review-items',   // lote gerado por IA numa nota só
+  'review_log:insert': '/review-logs',
   'session:upsert': '/sessions/sync',
   'session:delete': { method: 'DELETE', path: (item) => `/sessions/${item.ref_id}` }
 }

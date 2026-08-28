@@ -1,5 +1,6 @@
 import { PressableScale, Logo } from './primitives.jsx'
 import { NAV_TABS, NavIcon } from './TabBar.jsx'
+import { useApp } from '../state/store.jsx'
 
 /**
  * Navegação lateral — usada apenas no desktop (CSS .side-rail). No telefone,
@@ -8,6 +9,7 @@ import { NAV_TABS, NavIcon } from './TabBar.jsx'
  * rodapé (fixo). Mantém o item ativo com a barra de degradê vertical (ESPEC §7.1).
  */
 export default function SideRail({ active, onChange }) {
+  const { syncNow, syncing } = useApp()
   return (
     <nav
       className="side-rail"
@@ -26,7 +28,7 @@ export default function SideRail({ active, onChange }) {
           borderBottom: '1px solid var(--border)', flexShrink: 0
         }}
       >
-        <Logo size={24} />
+        <Logo size={24} onSync={syncNow} syncing={syncing} />
       </div>
 
       {/* Lista de navegação — rola sozinha se não couber (corrige o corte) */}

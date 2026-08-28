@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { NAV_TABS, NavIcon } from './TabBar.jsx'
 import { PressableScale, Logo, MetaLabel } from './primitives.jsx'
+import { useApp } from '../state/store.jsx'
+import { db } from '../db/db.js'
 
 /**
  * Navegação em HEADER (desktop) — alternativa à SideRail. Quando ligada em
@@ -9,6 +12,8 @@ import { PressableScale, Logo, MetaLabel } from './primitives.jsx'
  * Só aparece no desktop (CSS .top-bar). No telefone a navegação continua na TabBar.
  */
 export default function TopBar({ active, onChange }) {
+  const { syncNow, syncing } = useApp()
+  const pending = useLiveQuery(() => db.outbox.count(), [], 0)
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true)
   useEffect(() => {
     const on = () => setOnline(true), off = () => setOnline(false)
@@ -19,7 +24,7 @@ export default function TopBar({ active, onChange }) {
 
   return (
     <header className="top-bar">
-      <Logo size={20} />
+      <Logo size={20} onSync={syncNow} syncing={syncing} />
 
       <nav className="top-bar-nav">
         {NAV_TABS.map((t) => {
@@ -55,10 +60,20 @@ export default function TopBar({ active, onChange }) {
       </nav>
 
       <div style={{ flex: 1 }} />
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-xs)' }}>
+      {/* Status de conexão + fila. Clicável: sincroniza na hora (mesmo gesto do logo). */}
+      <PressableScale
+        onClick={syncNow}
+        title="Sincronizar agora"
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 'var(--space-xs)',
+          background: 'transparent', border: 'none', padding: '6px 8px', borderRadius: 'var(--radius-md)'
+        }}
+      >
         <span style={{ width: 8, height: 8, borderRadius: 999, background: online ? 'var(--brand-fallback)' : 'var(--text-tertiary)' }} />
-        <MetaLabel>{online ? 'ONLINE' : 'OFFLINE'}</MetaLabel>
-      </span>
+        <MetaLabel>
+          {syncing ? 'SINCRONIZANDO…' : !online ? 'OFFLINE' : pending > 0 ? `${pending} PENDENTES` : 'ONLINE'}
+        </MetaLabel>
+      </PressableScale>
     </header>
   )
 }

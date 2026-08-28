@@ -1,4 +1,6 @@
 @import './tokens.css';
+@import './views.css'; /* telas de Notas (lista) e Grafo */
+@import './review.css'; /* tela de Revisão (repetição espaçada) e o player */
 
 * { box-sizing: border-box; }
 
@@ -23,12 +25,13 @@ body {
 h1, h2, h3, p { overflow-wrap: anywhere; }
 
 /* Recorta texto longo em N linhas com reticências (nomes de curso, títulos de nota). */
-.clamp-1, .clamp-2 {
+.clamp-1, .clamp-2, .clamp-3 {
   display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
   overflow-wrap: anywhere;
 }
 .clamp-1 { -webkit-line-clamp: 1; }
 .clamp-2 { -webkit-line-clamp: 2; }
+.clamp-3 { -webkit-line-clamp: 3; }
 
 button { font-family: inherit; color: inherit; }
 input, textarea, select { font-family: inherit; color: inherit; }
@@ -58,6 +61,34 @@ input, textarea, select { font-family: inherit; color: inherit; }
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
+}
+
+/* Logo como atalho de sincronizar (duplo clique). O único sinal é o ponto da
+   marca pulsando — sem spinner, sem badge: o sync é rotina, não um evento. */
+/* inline-block: `transform` não se aplica a span inline. */
+.atlas-logo[data-syncing] .brand-text { display: inline-block; animation: atlas-sync 900ms var(--ease-out) infinite; }
+@keyframes atlas-sync {
+  0%, 100% { opacity: 1; transform: translateY(0); }
+  50%      { opacity: 0.25; transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atlas-logo[data-syncing] .brand-text { animation: none; opacity: 0.4; }
+}
+
+/* Linha da fila de sincronização travada: rótulo, o registro e o motivo da
+   recusa. Em grade (não flex) porque o motivo é um parágrafo — num flex ele
+   espremia o botão de descartar contra a borda no telefone. */
+.sync-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-sm); align-items: start;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+.sync-row + .sync-row { margin-top: var(--space-xs); }
+@media (max-width: 560px) {
+  .sync-row { grid-template-columns: auto minmax(0, 1fr); }
+  .sync-row > :last-child { grid-column: 2; justify-self: start; margin-top: 4px; }
 }
 
 /* ---------- Cartões base (ESPEC §7.7) ---------- */
@@ -117,6 +148,12 @@ input, textarea, select { font-family: inherit; color: inherit; }
 
 /* Navegação inferior (telefone). display no CSS p/ o desktop poder escondê-la. */
 .tab-bar { display: grid; }
+/* Com 7 abas ("Revisão" entrou), o rótulo de 9px com tracking de 0.15em não cabe
+   em telas de ~360px. Abaixo desse ponto o tracking cede antes do rótulo sumir —
+   ícone sem palavra é pior para reconhecer a aba do que uma palavra mais apertada. */
+@media (max-width: 400px) {
+  .tab-bar .t-microLabel { letter-spacing: 0.04em; font-size: 8px; }
+}
 
 /* Trilha lateral (só desktop) */
 .side-rail { display: none; }

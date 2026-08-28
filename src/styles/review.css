@@ -1,0 +1,172 @@
+/* =========================================================================
+   Atlas v2 — tela de Revisão (repetição espaçada) e o "player" de estudo.
+   Mesma regra de ouro: preto e branco. O degradê de marca só entra nos
+   momentos especiais — barra de progresso da sessão, anel da meta diária,
+   marca da alternativa CORRETA e o selo de meta batida.
+   ========================================================================= */
+
+/* ---------- Painel da tela (cabeçalho de meta) ---------- */
+.rev-goal {
+  display: flex; align-items: center; gap: var(--space-lg);
+  padding: var(--space-lg); flex-wrap: wrap;
+}
+.rev-goal-stats {
+  flex: 1; min-width: 0;
+  display: flex; gap: var(--space-lg); flex-wrap: wrap;
+}
+.rev-goal-cta { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 190px; flex: 1 1 190px; }
+
+/* Grade de números (total / vencendo / novos / fracos) */
+.rev-stats {
+  display: grid; gap: var(--space-sm);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 700px) { .rev-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.rev-stat { padding: var(--space-md); text-align: center; }
+
+/* Previsão dos próximos dias */
+.rev-forecast { display: flex; align-items: flex-end; gap: 4px; height: 72px; }
+.rev-forecast-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; min-width: 0; }
+.rev-forecast-bar {
+  width: 100%; border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: color-mix(in srgb, var(--text) 30%, var(--surface-muted));
+  min-height: 2px;
+}
+.rev-forecast-col[data-today] .rev-forecast-bar { background: var(--brand-gradient); }
+.rev-forecast-axis { display: flex; gap: 4px; margin-top: 6px; }
+.rev-forecast-axis > span { flex: 1; text-align: center; min-width: 0; }
+
+/* Histórico do índice de acerto (30 dias) */
+.rev-acc-head {
+  display: flex; gap: var(--space-lg); flex-wrap: wrap;
+  margin-bottom: var(--space-md);
+}
+.rev-acc {
+  position: relative;
+  display: flex; align-items: flex-end; gap: 3px; height: 84px;
+  border-bottom: 1px solid var(--border);
+}
+.rev-acc-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; }
+.rev-acc-bar {
+  width: 100%; min-height: 3px; border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: var(--text);
+}
+/* Dia sem revisão: buraco, não zero. */
+.rev-acc-gap { width: 100%; height: 2px; border-radius: 999px; background: var(--border-strong); opacity: 0.6; }
+/* Média do período: o referencial que dá sentido à altura das barras. */
+.rev-acc-avg {
+  position: absolute; left: 0; right: 0; top: var(--rev-acc-avg, 50%);
+  border-top: 1px dashed var(--text-tertiary); pointer-events: none;
+}
+
+/* Lista de itens (pontos fracos / navegador de itens da nota) */
+.rev-item-row {
+  display: flex; align-items: flex-start; gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface-muted); text-align: left;
+}
+.rev-item-row + .rev-item-row { margin-top: var(--space-xs); }
+@media (hover: hover) { .rev-item-row:hover { border-color: var(--border-strong); } }
+
+/* ========================= PLAYER ========================= */
+/* Ocupa a área de conteúdo inteira: revisar é modo de foco, não uma lista. */
+.rev-player {
+  position: absolute; inset: 0; z-index: 30;
+  background: var(--bg);
+  display: flex; flex-direction: column; min-height: 0;
+  animation: screen-in var(--motion-medium) var(--ease-out) both;
+}
+.rev-player-head {
+  flex-shrink: 0; display: flex; align-items: center; gap: var(--space-sm);
+  padding: calc(env(safe-area-inset-top) + var(--space-sm)) var(--space-lg) var(--space-sm);
+  border-bottom: 1px solid var(--border);
+}
+.rev-progress {
+  flex: 1; height: 4px; border-radius: 999px; overflow: hidden;
+  background: var(--surface-muted); min-width: 40px;
+}
+.rev-progress > span {
+  display: block; height: 100%; background: var(--brand-gradient);
+  transition: width var(--motion-base) var(--ease-out);
+}
+.rev-close {
+  border: none; background: none; color: var(--text-secondary);
+  font-size: 20px; line-height: 1; padding: 4px 6px; flex-shrink: 0;
+}
+
+/* Corpo rolável: a carta cresce, os botões ficam colados embaixo. */
+.rev-player-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: var(--space-lg);
+  display: flex; flex-direction: column; gap: var(--space-md);
+}
+.rev-player-inner { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-md); flex: 1; }
+
+.rev-card { padding: var(--space-lg); }
+.rev-prompt { margin: 0; font-size: 19px; line-height: 27px; font-weight: 600; overflow-wrap: anywhere; }
+@media (min-width: 900px) { .rev-prompt { font-size: 21px; line-height: 30px; } }
+.rev-answer { margin: var(--space-md) 0 0; padding-top: var(--space-md); border-top: 1px solid var(--border); }
+
+/* ---------- Alternativas da questão objetiva ---------- */
+.rev-options { display: flex; flex-direction: column; gap: var(--space-xs); }
+.rev-option {
+  display: flex; align-items: flex-start; gap: var(--space-sm);
+  width: 100%; text-align: left;
+  padding: 14px var(--space-md); min-height: 52px;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface); color: var(--text);
+  transition: border-color var(--motion-fast), background var(--motion-fast);
+}
+@media (hover: hover) { .rev-option:not([data-state]):hover { border-color: var(--border-strong); background: var(--surface-muted); } }
+.rev-option-key {
+  width: 26px; height: 26px; flex-shrink: 0; border-radius: var(--radius-sm);
+  display: grid; place-items: center;
+  border: 1px solid var(--border-strong); background: var(--surface-muted);
+  font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  color: var(--text-secondary);
+}
+/* Escolhida mas AINDA NÃO confirmada: tinta, não veredito. Preto e branco de
+   propósito — verde/vermelho aqui seria dizer se acertou antes de corrigir. */
+.rev-option[data-state='picked'] { border-color: var(--text); background: var(--surface-muted); }
+.rev-option[data-state='picked'] .rev-option-key { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+
+/* Correta = momento especial (única cor da tela). Errada = só peso tipográfico. */
+.rev-option[data-state='correct'] { border-color: transparent; box-shadow: inset 0 0 0 2px var(--brand-fallback); }
+.rev-option[data-state='correct'] .rev-option-key { background: var(--brand-gradient); border-color: transparent; color: #fff; }
+.rev-option[data-state='wrong'] { border-color: var(--border-strong); background: var(--surface-muted); }
+.rev-option[data-state='wrong'] .rev-option-text { text-decoration: line-through; color: var(--text-secondary); }
+.rev-option[data-state='dim'] { opacity: 0.5; }
+.rev-option-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- Botões de autoavaliação do flashcard ---------- */
+.rev-grades { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-xs); }
+@media (min-width: 620px) { .rev-grades { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.rev-grade {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 12px 8px; min-height: 60px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  background: var(--surface); color: var(--text);
+}
+/* "Errei" e "Difícil" ganham peso visual (tinta), não matiz. */
+.rev-grade[data-tone='hard'] { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+@media (hover: hover) { .rev-grade:hover { border-color: var(--text-secondary); } }
+
+/* Barra de ação fixa no rodapé do player (polegar no telefone). */
+.rev-actions {
+  flex-shrink: 0; padding: var(--space-md) var(--space-lg);
+  padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border); background: var(--surface);
+}
+.rev-actions-inner { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-xs); }
+.rev-hint { display: none; }
+/* Atalhos de teclado só fazem sentido onde há teclado. */
+@media (min-width: 900px) { .rev-hint { display: block; text-align: center; } }
+
+/* Resumo do fim da sessão */
+.rev-summary { padding: var(--space-xl) var(--space-lg); text-align: center; }
+.rev-summary-nums { display: flex; justify-content: center; gap: var(--space-xl); flex-wrap: wrap; margin: var(--space-lg) 0; }
+
+/* Barra de progresso do backfill (compartilhada com o job de tags) */
+.rev-jobbar { height: 4px; border-radius: 999px; overflow: hidden; background: var(--surface-muted); border: 1px solid var(--border); }
+.rev-jobbar > span { display: block; height: 100%; background: var(--brand-gradient); transition: width var(--motion-base) var(--ease-out); }

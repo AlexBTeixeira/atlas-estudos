@@ -12,6 +12,8 @@ import { Screen, ScrollArea, ScreenHeader, MetaLabel, PressableScale, EmptyState
 import ProgressRing from '../components/ProgressRing.jsx'
 import CategoryGlyph from '../components/CategoryGlyph.jsx'
 import ContributionGraph from '../components/ContributionGraph.jsx'
+import { dueCounts, todayStats, dailyLimit, DEFAULT_GOAL_ITEMS } from '../lib/review.js'
+import { getReviewGoal } from '../db/review-repo.js'
 
 function greeting() {
   const h = new Date().getHours()
@@ -84,7 +86,7 @@ function Icon({ name, size = 18, fill = false, style }) {
  * momentos especiais (anéis, orbe, "ao vivo").
  */
 export default function Dashboard() {
-  const { goSession, openNote, setTab } = useApp()
+  const { goSession, openNote, setTab, syncNow, syncing } = useApp()
 
   const courses = useLiveQuery(() => db.courses.filter((c) => !c.archived).toArray(), [])
   const game = useLiveQuery(() => db.gamification.get(1), [])
@@ -94,6 +96,8 @@ export default function Dashboard() {
     [], []
   )
   const allSessions = useLiveQuery(() => db.study_sessions.toArray(), [], [])
+  const reviewItems = useLiveQuery(() => db.review_items.toArray(), [], [])
+  const reviewLogs = useLiveQuery(() => db.review_logs.toArray(), [], [])
   const active = useLiveQuery(
     () => db.study_sessions.where('status').anyOf('running', 'paused').reverse().sortBy('started_at').then((r) => r[0] || null),
     [], undefined
@@ -103,7 +107,7 @@ export default function Dashboard() {
 
   // Evita "flash de onboarding": espera os cursos carregarem.
   if (courses === undefined) {
-    return <Screen><ScreenHeader kicker={greeting()} title={<Logo />} /></Screen>
+    return <Screen><ScreenHeader kicker={greeting()} title={<Logo onSync={syncNow} syncing={syncing} />} /></Screen>
   }
 
   const courseById = Object.fromEntries(courses.map((c) => [c.id, c]))
@@ -149,7 +153,7 @@ export default function Dashboard() {
 
   return (
     <Screen>
-      <ScreenHeader kicker={greeting()} title={<Logo />} right={!novo ? minsRight : undefined} />
+      <ScreenHeader kicker={greeting()} title={<Logo onSync={syncNow} syncing={syncing} />} right={!novo ? minsRight : undefined} />
       <ScrollArea>
         {novo ? (
           <Onboarding onCreate={() => setTab('courses')} />
@@ -167,6 +171,7 @@ export default function Dashboard() {
             </div>
 
             <div style={{ gridArea: 'semana', display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
+              <RevisaoHoje items={reviewItems} logs={reviewLogs} onOpen={() => setTab('review')} />
               <Semana goals={goals} metGoals={metGoals} onDefine={() => setTab('courses')} />
               <ResumoSemana />
             </div>
@@ -322,6 +327,56 @@ function Semana({ goals, metGoals, onDefine }) {
   )
 }
 
+/* ---------------- REVISÃO — a meta diária, no painel de hoje ----------------
+ * O sistema de revisão só funciona se for lembrado TODO dia; por isso ele aparece
+ * na Home e não só na própria aba. Some quando não há material nenhum, para não
+ * poluir o painel de quem ainda não gerou questões. */
+function RevisaoHoje({ items, logs, onOpen }) {
+  const [goal, setGoal] = useState(DEFAULT_GOAL_ITEMS)
+  useEffect(() => { getReviewGoal().then(setGoal) }, [])
+
+  if (!items?.length) return null
+
+  const counts = dueCounts(items)
+  const today = todayStats(logs, goal)
+  // A fila de HOJE (meta menos o já feito), não o acervo vencido — ver Review.jsx.
+  const sessionSize = Math.min(counts.due, dailyLimit(goal, today.count))
+
+  return (
+    <section>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 'var(--space-sm)' }}>
+        <h2 className="t-sectionTitle" style={{ margin: 0 }}>Revisão de hoje</h2>
+        <MetaLabel>{today.met ? 'META BATIDA' : `${today.count}/${goal} ITENS`}</MetaLabel>
+      </div>
+      <PressableScale
+        as="div"
+        onClick={onOpen}
+        className="card interactive"
+        style={{ padding: 'var(--space-md) var(--space-lg)', display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}
+      >
+        <ProgressRing ratio={today.ratio} size={60} stroke={6}>
+          <span className="t-bigNumber" style={{ fontSize: 19, lineHeight: '18px' }}>{sessionSize}</span>
+        </ProgressRing>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="t-bodyEmphasis">
+            {sessionSize
+              ? today.met
+                ? `Meta batida — mais ${sessionSize} se quiser`
+                : `${sessionSize} ${sessionSize === 1 ? 'item na fila de hoje' : 'itens na fila de hoje'}`
+              : today.met ? 'Tudo em dia' : 'Nada vencendo agora'}
+          </div>
+          <MetaLabel>
+            {sessionSize
+              ? `${today.count} respondidos hoje · ${today.minutes} min · ${counts.total} no acervo`
+              : `${counts.total} ${counts.total === 1 ? 'item no acervo' : 'itens no acervo'}`}
+          </MetaLabel>
+        </div>
+        <span className="tter" style={{ fontSize: 18, flexShrink: 0 }}>›</span>
+      </PressableScale>
+    </section>
+  )
+}
+
 /* ---------------- RECENTES — "Continue de onde parou" ---------------- */
 function Recentes({ recent, courseById, openNote }) {
   return (
@@ -360,32 +415,32 @@ function Recentes({ recent, courseById, openNote }) {
   )
 }
 
-/* ---------------- RESUMO SEMANAL POR IA — "o que você estudou" ---------------- */
+/* ---------------- RESUMO POR IA — "seus últimos estudos" ----------------
+ * Resume as últimas notas salvas (não mais limitado pela semana corrente). */
+const RECENT_NOTES_COUNT = 6
 function ResumoSemana() {
   const [summary, setSummary] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const weekKey = currentWeekRange().from
 
-  // Carrega o resumo em cache (só vale para a semana corrente).
+  // Carrega o resumo em cache (vale enquanto as últimas notas forem as mesmas).
   useEffect(() => {
     let alive = true
-    getSetting('weekly_summary', null).then((v) => {
-      if (alive) setSummary(v && v.week === weekKey ? v.text : null)
+    getSetting('recent_summary', null).then((v) => {
+      if (alive) setSummary(v && v.text ? v.text : null)
     })
     return () => { alive = false }
-  }, [weekKey])
+  }, [])
 
   async function generate() {
     setBusy(true); setError('')
     try {
-      const { from, to } = currentWeekRange()
-      const weekNotes = await db.notes.filter((n) => n.updated_at >= from && n.updated_at < to).toArray()
-      if (!weekNotes.length) { setError('Sem anotações nesta semana ainda.'); return }
-      const payload = weekNotes.slice(0, 30).map((n) => ({ title: n.title, text: n.enriched_text || n.original_text }))
+      const recent = await db.notes.orderBy('updated_at').reverse().limit(RECENT_NOTES_COUNT).toArray()
+      if (!recent.length) { setError('Você ainda não tem anotações para resumir.'); return }
+      const payload = recent.map((n) => ({ title: n.title, text: n.enriched_text || n.original_text }))
       const { summary: text } = await api.weeklySummary(payload)
       setSummary(text)
-      await setSetting('weekly_summary', { week: from, text })
+      await setSetting('recent_summary', { ids: recent.map((n) => n.id), text })
     } catch (e) {
       setError('Não foi possível gerar agora. ' + e.message)
     } finally { setBusy(false) }
@@ -394,7 +449,7 @@ function ResumoSemana() {
   return (
     <section className="card" style={{ padding: 'var(--space-lg)' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 'var(--space-sm)', marginBottom: 'var(--space-sm)' }}>
-        <h2 className="t-sectionTitle" style={{ margin: 0 }}>Sua semana</h2>
+        <h2 className="t-sectionTitle" style={{ margin: 0 }}>Seus últimos estudos</h2>
         {summary && (
           <PressableScale onClick={generate} className="chip" disabled={busy} style={{ flexShrink: 0 }}>
             {busy ? 'Gerando…' : 'Atualizar'}
@@ -409,10 +464,10 @@ function ResumoSemana() {
       ) : (
         <>
           <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
-            Um resumo por IA do que você estudou esta semana, a partir das suas notas.
+            Um resumo por IA das suas últimas anotações — o que você andou estudando.
           </p>
           <PressableScale onClick={generate} className="btn btn-ghost" disabled={busy} style={{ margin: '0 auto' }}>
-            {busy ? 'Gerando…' : 'Gerar resumo da semana'}
+            {busy ? 'Gerando…' : 'Gerar resumo dos últimos estudos'}
           </PressableScale>
         </>
       )}

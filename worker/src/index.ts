@@ -3,7 +3,7 @@
  * Chaves Gemini/Notion = Worker Secrets; nunca trafegam ao cliente.
  * D1 é a fonte canônica; o cliente é local-first e sincroniza via outbox.
  */
-import { enrichText, generateTags, generateTitle, summarizeWeek } from './ai'
+import { enrichText, generateTags, generateTitle, summarizeWeek, providerKeyMissing, generateReviewItems } from './ai'
 import * as notion from './notion'
 
 interface Env {
@@ -42,6 +42,49 @@ function aiUserError(e: any): { message: string; status: number } | null {
   }
   if (/Claude (429|400|402|403)|rate_limit|billing|insufficient|credit balance/i.test(m)) {
     return { message: 'A cota/faturamento da API da Anthropic (Claude) está esgotada. Verifique os créditos no console da Anthropic.', status: 429 }
+  }
+  return null
+}
+
+/**
+ * Erros de BANCO que o cliente precisa ver para conseguir resolver.
+ *
+ * O resto da API sanitiza erro (detalhe vai só ao log) e isso continua valendo
+ * para o proxy de IA, onde a mensagem do provedor pode carregar contexto da
+ * requisição. Aqui é o contrário: um `INSERT` recusado por FK ou por uma tabela
+ * de migração que nunca foi aplicada no D1 remoto vira uma pendência ETERNA no
+ * outbox do cliente, e um "Erro interno. Tente novamente." genérico esconde
+ * justamente a única informação que resolveria. O que vaza é o nome de uma
+ * tabela/coluna do nosso próprio schema — não é segredo.
+ */
+function dbUserError(e: any): { message: string; status: number } | null {
+  const m = String(e?.message || e)
+  const tabela = m.match(/no such table:\s*([\w.]+)/i)
+  if (tabela) {
+    return {
+      message: `A tabela "${tabela[1]}" não existe no banco do servidor. Rode a migração correspondente (npm run db:migrate…:remote).`,
+      status: 422
+    }
+  }
+  const coluna = m.match(/no such column:\s*([\w.]+)/i)
+  if (coluna) {
+    return {
+      message: `A coluna "${coluna[1]}" não existe no banco do servidor. Falta rodar uma migração (worker/migrations).`,
+      status: 422
+    }
+  }
+  if (/FOREIGN KEY constraint failed/i.test(m)) {
+    return {
+      message: 'O registro depende de outro que não está no servidor (normalmente o curso). Use "Reenviar tudo ao servidor" — se persistir, o pai não existe mais em lugar nenhum.',
+      status: 422
+    }
+  }
+  const notNull = m.match(/NOT NULL constraint failed:\s*([\w.]+)/i)
+  if (notNull) {
+    return { message: `O campo obrigatório "${notNull[1]}" veio vazio neste registro.`, status: 422 }
+  }
+  if (/D1_TYPE_ERROR|Type .* not supported/i.test(m)) {
+    return { message: 'Um campo deste registro está num formato que o banco não aceita.', status: 422 }
   }
   return null
 }
@@ -101,6 +144,33 @@ async function withinRateLimit(env: Env, key: string, limit: number, windowMs = 
   return (row?.count ?? 0) <= limit
 }
 
+/**
+ * Vocabulário de tags já em uso, lido do D1 e ordenado por frequência.
+ *
+ * Vai no prompt de geração de tags para as etiquetas novas CONVERGIREM com as
+ * antigas em vez de cada nota inventar a sua ("cultura analítica" vs. "cultura
+ * organizacional"). É leitura pura — nunca escreve nada.
+ */
+async function tagVocabulary(env: Env, limit = 120): Promise<string[]> {
+  try {
+    const { results } = await env.DB
+      .prepare("SELECT tags FROM notes WHERE tags IS NOT NULL AND tags != '[]'")
+      .all<any>()
+    const freq = new Map<string, number>()
+    for (const row of results || []) {
+      try {
+        const arr = JSON.parse(row.tags || '[]')
+        if (!Array.isArray(arr)) continue
+        for (const t of arr) {
+          const k = String(t).trim().toLowerCase()
+          if (k) freq.set(k, (freq.get(k) || 0) + 1)
+        }
+      } catch { /* tag malformada: ignora */ }
+    }
+    return [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([t]) => t)
+  } catch { return [] }
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
@@ -138,8 +208,9 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         const provider = (body as any).provider
         try {
           const enriched_text = await enrichText(env, text, provider)
+          const vocab = await tagVocabulary(env) // tags já em uso → convergência
           const [tags, title] = await Promise.all([
-            generateTags(env, text, provider), // curadoria: 3–5 tags (falha silenciosa)
+            generateTags(env, text, provider, vocab), // curadoria: 4–6 tags (falha silenciosa)
             generateTitle(env, text, provider) // título descritivo (falha silenciosa → '')
           ])
           return json({ enriched_text, tags, title })
@@ -147,6 +218,53 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
           const ue = aiUserError(e)
           if (ue) return err(ue.message, ue.status)
           throw e // erros desconhecidos caem no catch global (500)
+        }
+      }
+
+      // Só as tags (sem enriquecer): usado para dar tags a notas antigas e como
+      // rede de segurança quando o enrich devolve a lista vazia. Bem mais barato
+      // que um /ai/enrich completo — é uma chamada curta sobre 6k chars.
+      if (path === '/ai/tags' && req.method === 'POST') {
+        const text = (body as any).text || ''
+        if (text.length > MAX_ENRICH_CHARS) return err('Texto muito longo para gerar tags.', 413)
+        const provider = (body as any).provider
+        const missing = providerKeyMissing(env, provider)
+        if (missing) return err(missing, 400)
+        const limit = Number(env.AI_RATE_LIMIT) || 20
+        const ip = req.headers.get('cf-connecting-ip') || 'local'
+        if (!(await withinRateLimit(env, `tags:${ip}`, limit))) {
+          return err('Muitas solicitações de IA. Aguarde um minuto.', 429)
+        }
+        try {
+          return json({ tags: await generateTags(env, text, provider, await tagVocabulary(env)) })
+        } catch (e: any) {
+          const ue = aiUserError(e)
+          if (ue) return err(ue.message, ue.status)
+          throw e
+        }
+      }
+
+      // Material de revisão (questões objetivas + flashcards) de UMA nota.
+      // Chamada separada do /ai/enrich de propósito: o enriquecimento devolve o
+      // texto rápido e a geração de revisão roda depois, sem segurar a tela.
+      if (path === '/ai/review-items' && req.method === 'POST') {
+        const text = (body as any).text || ''
+        if (text.length > MAX_ENRICH_CHARS) return err('Texto muito longo para gerar revisão.', 413)
+        const provider = (body as any).provider
+        const missing = providerKeyMissing(env, provider)
+        if (missing) return err(missing, 400)
+        const limit = Number(env.AI_RATE_LIMIT) || 20
+        const ip = req.headers.get('cf-connecting-ip') || 'local'
+        if (!(await withinRateLimit(env, `review:${ip}`, limit))) {
+          return err('Muitas solicitações de IA. Aguarde um minuto.', 429)
+        }
+        try {
+          return json(await generateReviewItems(env, { title: (body as any).title, text }, provider))
+        } catch (e: any) {
+          const ue = aiUserError(e)
+          if (ue) return err(ue.message, ue.status)
+          if (/curta demais|itens válidos/i.test(String(e?.message || ''))) return err(String(e.message), 422)
+          throw e
         }
       }
 
@@ -222,6 +340,42 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         return new Response(null, { status: 204 })
       }
 
+      // ---------------- Revisão (itens + histórico de respostas) ----------------
+      if (path === '/review-items' && req.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT * FROM review_items ORDER BY due_date').all()
+        return json(results)
+      }
+      if (path === '/review-items' && req.method === 'POST') {
+        // Aceita um item só ou um lote { items: [...] }: gerar uma nota inteira
+        // produz ~15 itens de uma vez; subir 15 requisições seria desperdício.
+        const payload = body as any
+        const items = Array.isArray(payload?.items) ? payload.items : [payload]
+        for (const it of items) await upsertReviewItem(env, it)
+        return json({ ok: true, count: items.length })
+      }
+      const riMatch = path.match(/^\/review-items\/(.+)$/)
+      if (riMatch && req.method === 'DELETE') {
+        await env.DB.prepare('DELETE FROM review_items WHERE id=?').bind(riMatch[1]).run()
+        return new Response(null, { status: 204 })
+      }
+
+      if (path === '/review-logs' && req.method === 'GET') {
+        // `since` ('YYYY-MM-DD') limita a descida: o cliente só precisa da janela
+        // recente para a meta diária e o streak, não do histórico inteiro.
+        const since = url.searchParams.get('since')
+        const q = since
+          ? env.DB.prepare('SELECT * FROM review_logs WHERE day>=? ORDER BY rated_at').bind(since)
+          : env.DB.prepare('SELECT * FROM review_logs ORDER BY rated_at DESC LIMIT 5000')
+        const { results } = await q.all()
+        return json(results)
+      }
+      if (path === '/review-logs' && req.method === 'POST') {
+        const payload = body as any
+        const logs = Array.isArray(payload?.logs) ? payload.logs : [payload]
+        for (const l of logs) await insertReviewLog(env, l)
+        return json({ ok: true, count: logs.length })
+      }
+
       // ---------------- Metas ----------------
       if (path === '/goals' && req.method === 'GET') {
         const { results } = await env.DB.prepare('SELECT * FROM goals WHERE active=1').all()
@@ -287,6 +441,8 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
       return err('Not found', 404)
     } catch (e: any) {
       console.error('Route error:', e?.stack || e?.message || e)
+      const ue = dbUserError(e)
+      if (ue) return err(ue.message, ue.status)
       return err('Erro interno. Tente novamente.', 500)
     }
 }
@@ -350,6 +506,43 @@ async function upsertTask(env: Env, t: any) {
   ).run()
   return t
 }
+async function upsertReviewItem(env: Env, r: any) {
+  if (r?._deleted) { await env.DB.prepare('DELETE FROM review_items WHERE id=?').bind(r.id).run(); return { ok: true } }
+  await env.DB.prepare(
+    `INSERT INTO review_items
+       (id,note_id,course_id,kind,front,back,options,answer_index,source,due_date,interval_days,ease,reps,lapses,last_grade,last_reviewed_at,state,suspended,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET
+       note_id=excluded.note_id, course_id=excluded.course_id, kind=excluded.kind,
+       front=excluded.front, back=excluded.back, options=excluded.options,
+       answer_index=excluded.answer_index, source=excluded.source,
+       due_date=excluded.due_date, interval_days=excluded.interval_days, ease=excluded.ease,
+       reps=excluded.reps, lapses=excluded.lapses, last_grade=excluded.last_grade,
+       last_reviewed_at=excluded.last_reviewed_at, state=excluded.state,
+       suspended=excluded.suspended, updated_at=excluded.updated_at
+     WHERE excluded.updated_at >= review_items.updated_at`
+  ).bind(
+    r.id || crypto.randomUUID(), r.note_id || null, r.course_id || null, r.kind || 'flashcard',
+    r.front || '', r.back || null, typeof r.options === 'string' ? r.options : JSON.stringify(r.options || []),
+    r.answer_index ?? null, r.source || null, r.due_date || null, r.interval_days ?? 0, r.ease ?? 2.5,
+    r.reps ?? 0, r.lapses ?? 0, r.last_grade ?? null, r.last_reviewed_at || null,
+    r.state || 'new', r.suspended ?? 0, r.created_at || nowISO(), r.updated_at || nowISO()
+  ).run()
+  return r
+}
+
+/** Log de resposta é append-only: reenvio do outbox não pode duplicar a linha. */
+async function insertReviewLog(env: Env, l: any) {
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO review_logs (id,item_id,note_id,course_id,kind,grade,correct,seconds,day,rated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`
+  ).bind(
+    l.id || crypto.randomUUID(), l.item_id, l.note_id || null, l.course_id || null, l.kind || null,
+    l.grade ?? 0, l.correct ?? null, l.seconds ?? 0, l.day, l.rated_at || nowISO()
+  ).run()
+  return l
+}
+
 async function upsertSession(env: Env, s: any) {
   await env.DB.prepare(
     `INSERT INTO study_sessions (id,course_id,status,started_at,ended_at,focus_seconds,note_id,created_at)

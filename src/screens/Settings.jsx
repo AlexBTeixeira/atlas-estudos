@@ -1,27 +1,40 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getSetting, setSetting } from '../db/db.js'
-import { updateCourse, pullFromServer, pushAllToServer, wipeLocalData } from '../db/repo.js'
-import { getAppToken, setAppToken } from '../api/client.js'
+import { updateCourse, pullFromServer, pushAllToServer, wipeLocalData, backfillNoteTags, notesMissingTags, findOrphans } from '../db/repo.js'
+import { getAppToken, setAppToken, outboxSnapshot, discardOutbox, discardStuckOutbox } from '../api/client.js'
 import { ACHIEVEMENTS } from '../lib/gamification.js'
 import { exportBackup, importBackup } from '../lib/backup.js'
 import { useApp } from '../state/store.jsx'
 import { Screen, ScrollArea, ScreenHeader, MetaLabel, PressableScale, inputStyle } from '../components/primitives.jsx'
 import CategoryGlyph from '../components/CategoryGlyph.jsx'
+import ReviewBackfill from '../components/ReviewBackfill.jsx'
+import { getReviewGoal, setReviewGoal } from '../db/review-repo.js'
+import { DEFAULT_GOAL_ITEMS } from '../lib/review.js'
 
 export default function Settings() {
-  const { theme, changeTheme, headerNav, setHeaderNav, notify } = useApp()
+  const { theme, changeTheme, headerNav, setHeaderNav, notify, syncNow, syncing } = useApp()
   const [interval, setInterval] = useState(3000)
   const [aiProvider, setAiProvider] = useState('gemini')
+  const [reviewGoal, setReviewGoalState] = useState(DEFAULT_GOAL_ITEMS)
   const [token, setToken] = useState('')
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true)
   const [resyncing, setResyncing] = useState(false)
+  const [tagJob, setTagJob] = useState(null) // { done, total, title } enquanto o backfill roda
+  const stopTags = useRef(false)
   const unlocked = useLiveQuery(() => db.achievements.toArray(), [], [])
+  // Notas sem tags: o contador do botão de backfill (reage a cada nota etiquetada).
+  const untagged = useLiveQuery(() => notesMissingTags().then((l) => l.length), [], 0)
   const pending = useLiveQuery(() => db.outbox.count(), [], 0)
+  // A fila em si (com o motivo da recusa): é o que responde "por que o número não baixa".
+  const queue = useLiveQuery(() => outboxSnapshot(60), [], [])
+  const [orphans, setOrphans] = useState(null) // diagnóstico sob demanda
   const unlockedSet = new Set((unlocked || []).map((a) => a.id))
+  const stuck = (queue || []).filter((i) => i.blocked)
 
   useEffect(() => { getSetting('auto_save_interval', 3000).then((v) => setInterval(Number(v) || 3000)) }, [])
   useEffect(() => { getSetting('ai_provider', 'gemini').then((v) => setAiProvider(v === 'claude' ? 'claude' : 'gemini')) }, [])
+  useEffect(() => { getReviewGoal().then(setReviewGoalState) }, [])
   useEffect(() => { setToken(getAppToken()) }, [])
   useEffect(() => {
     const on = () => setOnline(true), off = () => setOnline(false)
@@ -41,10 +54,70 @@ export default function Settings() {
     setResyncing(true)
     try {
       const n = await pushAllToServer()
-      notify(`Reenviado: ${n.courses} cursos, ${n.notes} notas, ${n.goals} metas, ${n.sessions} sessões.`)
+      // O resumo diz o que SUBIU, não o que foi enfileirado: "reenviado: 120 notas"
+      // com 6 registros recusados era exatamente o relato que não batia com a tela.
+      notify(
+        n.offline
+          ? 'Servidor inalcançável — nada subiu. Os dados continuam salvos aqui.'
+          : n.stuck
+            ? `${n.sent} registros enviados · ${n.stuck} recusados pelo servidor (veja a lista abaixo).`
+            : `Tudo enviado: ${n.courses} cursos, ${n.notes} notas, ${n.goals} metas, ${n.sessions} sessões.`
+      )
     } catch (e) {
       notify('Falha ao reenviar: ' + (e?.message || e))
     } finally { setResyncing(false) }
+  }
+
+  /** Descarta UMA pendência travada (o dado local não é tocado). */
+  async function dropOne(seq) {
+    await discardOutbox(seq)
+    notify('Pendência descartada. O registro continua salvo neste aparelho.')
+  }
+
+  async function dropStuck() {
+    if (!window.confirm(
+      `Descartar ${stuck.length} ${stuck.length === 1 ? 'pendência travada' : 'pendências travadas'}?\n\n` +
+      'Isto NÃO apaga nada deste aparelho — só para de tentar reenviar esses registros. ' +
+      'Eles voltam para a fila se você usar "Reenviar tudo ao servidor" depois.'
+    )) return
+    const n = await discardStuckOutbox()
+    notify(`${n} ${n === 1 ? 'pendência descartada' : 'pendências descartadas'}.`)
+  }
+
+  /** Procura registros locais órfãos (pai inexistente) — a causa clássica de FK travada. */
+  async function checkOrphans() {
+    const list = await findOrphans()
+    setOrphans(list)
+    notify(list.length
+      ? `${list.length} ${list.length === 1 ? 'registro órfão' : 'registros órfãos'} encontrados.`
+      : 'Nenhum registro órfão: todo dado local tem seu curso/nota de origem.')
+  }
+
+  /**
+   * Gera tags (IA) para as notas antigas que ainda não têm nenhuma.
+   * Só escreve o campo `tags` — nenhuma nota é apagada nem reescrita.
+   */
+  async function runBackfill() {
+    if (tagJob) return
+    const pending = await notesMissingTags()
+    if (!pending.length) { notify('Todas as notas já têm tags.'); return }
+    if (!window.confirm(`Gerar tags por IA para ${pending.length} ${pending.length === 1 ? 'nota' : 'notas'} sem tags?\n\nSó o campo de tags é alterado — o texto das notas não é tocado.`)) return
+
+    stopTags.current = false
+    setTagJob({ done: 0, total: pending.length, title: null })
+    try {
+      const r = await backfillNoteTags({
+        onProgress: setTagJob,
+        shouldStop: () => stopTags.current
+      })
+      notify(
+        r.stopped
+          ? `Interrompido: ${r.tagged} nota(s) com tags novas.`
+          : `Tags geradas em ${r.tagged} de ${r.total} nota(s).` + (r.failed ? ` ${r.failed} falharam.` : '')
+      )
+    } catch (e) {
+      notify('Falha ao gerar tags: ' + (e?.message || e))
+    } finally { setTagJob(null) }
   }
 
   async function wipeLocal() {
@@ -63,6 +136,10 @@ export default function Settings() {
     } catch (err) {
       notify('Falha ao importar: ' + err.message)
     }
+  }
+
+  async function saveGoal(v) {
+    setReviewGoalState(await setReviewGoal(v))
   }
 
   async function saveInterval(v) {
@@ -157,13 +234,51 @@ export default function Settings() {
 
         {/* Sincronização */}
         <MetaLabel>Sincronização</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)', display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
+        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-sm)', display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
           <span style={{ width: 10, height: 10, borderRadius: 999, flexShrink: 0, background: online ? 'var(--brand-fallback)' : 'var(--text-tertiary)' }} />
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
             <div className="t-bodyEmphasis">{online ? 'Online' : 'Offline'}</div>
-            <MetaLabel>{pending > 0 ? `${pending} ALTERAÇÕES PENDENTES` : 'TUDO SINCRONIZADO'}</MetaLabel>
+            <MetaLabel>
+              {pending > 0
+                ? `${pending} ${pending === 1 ? 'ALTERAÇÃO PENDENTE' : 'ALTERAÇÕES PENDENTES'}${stuck.length ? ` · ${stuck.length} TRAVADAS` : ''}`
+                : 'TUDO SINCRONIZADO'}
+            </MetaLabel>
           </div>
+          <PressableScale onClick={syncNow} className="chip" disabled={syncing || !online} style={{ flexShrink: 0, opacity: syncing || !online ? 0.6 : 1 }}>
+            {syncing ? 'Sincronizando…' : 'Sincronizar'}
+          </PressableScale>
         </div>
+        <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+          Atalho: <strong>duplo clique no logo “Atlas.”</strong> sincroniza de qualquer tela.
+        </p>
+
+        {/* Fila travada — o motivo da recusa, item a item. Sem isto, o contador de
+            pendências fica num número que nenhum botão resolve e ninguém sabe por quê. */}
+        {stuck.length > 0 && (
+          <div className="card" style={{ padding: 'var(--space-md)', margin: '0 0 var(--space-lg)' }}>
+            <div className="t-bodyEmphasis">O servidor recusou estes registros</div>
+            <p className="t-body tsec" style={{ margin: '4px 0 var(--space-md)' }}>
+              Eles continuam salvos neste aparelho — só não sobem. O motivo mais comum é
+              dependência ausente no servidor (o curso da nota) ou uma migração do banco
+              que ainda não foi aplicada no D1 remoto.
+            </p>
+            {stuck.map((i) => (
+              <div key={i.seq} className="sync-row">
+                <span className="badge">{i.label}</span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="t-label clamp-2">{i.deleted ? `Exclusão · ${i.title}` : i.title || '—'}</div>
+                  <MetaLabel>{i.status ? `HTTP ${i.status}` : 'ERRO'} · {i.attempts} TENTATIVAS</MetaLabel>
+                  <p className="t-body tsec clamp-3" style={{ margin: '4px 0 0' }}>{i.error || 'Sem detalhe do servidor.'}</p>
+                </div>
+                <PressableScale onClick={() => dropOne(i.seq)} className="chip">Descartar</PressableScale>
+              </div>
+            ))}
+            <PressableScale onClick={dropStuck} className="btn btn-ghost btn-block" style={{ marginTop: 'var(--space-sm)' }}>
+              Descartar as {stuck.length} travadas
+            </PressableScale>
+          </div>
+        )}
+
         <div className="card" style={{ padding: 'var(--space-md)', margin: '0 0 var(--space-lg)' }}>
           <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
             Reenvia todos os dados locais ao servidor, na ordem certa (cursos primeiro). Use se o servidor foi resetado ou se notas estão presas sem sincronizar.
@@ -171,6 +286,90 @@ export default function Settings() {
           <PressableScale onClick={resyncAll} className="btn btn-ghost btn-block" disabled={resyncing || !online} style={{ opacity: resyncing || !online ? 0.6 : 1 }}>
             {resyncing ? 'Reenviando…' : 'Reenviar tudo ao servidor'}
           </PressableScale>
+          <PressableScale onClick={checkOrphans} className="btn btn-ghost btn-block" style={{ marginTop: 'var(--space-xs)' }}>
+            Procurar registros órfãos
+          </PressableScale>
+          {orphans && (
+            <div style={{ marginTop: 'var(--space-sm)' }}>
+              {orphans.length === 0 ? (
+                <MetaLabel>NENHUM ÓRFÃO · TODO REGISTRO TEM SEU PAI</MetaLabel>
+              ) : (
+                <>
+                  <p className="t-body tsec" style={{ margin: '0 0 var(--space-xs)' }}>
+                    Estes apontam para um curso/nota que não existe mais aqui. O banco do servidor
+                    tem chave estrangeira, então eles serão recusados para sempre: reabra o registro
+                    e escolha um curso, ou descarte a pendência acima.
+                  </p>
+                  {orphans.slice(0, 20).map((o) => (
+                    <div key={o.id} className="rev-item-row" style={{ alignItems: 'center' }}>
+                      <span className="badge" style={{ flexShrink: 0 }}>{o.kind}</span>
+                      <span className="t-label clamp-2" style={{ flex: 1, minWidth: 0 }}>{o.title || o.id}</span>
+                      <MetaLabel style={{ flexShrink: 0 }}>SEM {o.missing}</MetaLabel>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Meta DIÁRIA de revisão — separada das metas semanais por curso */}
+        <MetaLabel>Meta diária de revisão</MetaLabel>
+        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)' }}>
+          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+            Quantos ITENS de repetição espaçada por dia — é este número que define o tamanho da
+            fila (o resto do acervo espera a vez, sorteado, nos próximos dias). O tempo continua
+            sendo medido: ao fim de cada rodada ele vira sessão de estudo, com XP e streak. A meta
+            é separada das metas semanais dos cursos: estudar conteúdo novo e revisar o antigo são
+            hábitos diferentes e competem entre si — juntar os dois num contador só esconde quando
+            a revisão parou.
+          </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
+            <input
+              type="range" min={5} max={200} step={5} value={reviewGoal}
+              onChange={(e) => saveGoal(e.target.value)}
+              style={{ flex: 1, accentColor: 'var(--brand-fallback)' }}
+            />
+            <span className="t-meta" style={{ color: 'var(--text-secondary)', minWidth: 78, textAlign: 'right' }}>{reviewGoal} ITENS</span>
+          </div>
+        </div>
+
+        {/* Geração do material de revisão a partir das notas existentes */}
+        <MetaLabel>Questões e flashcards</MetaLabel>
+        <div style={{ margin: '8px 0 var(--space-lg)' }}>
+          <ReviewBackfill />
+        </div>
+
+        {/* Tags por IA — curadoria das notas (alimenta a busca e o Grafo) */}
+        <MetaLabel>Tags das notas</MetaLabel>
+        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)' }}>
+          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+            Notas enriquecidas já ganham tags automaticamente. Use isto para etiquetar as notas
+            antigas: a IA lê o texto e grava só o campo de tags — nenhuma nota é alterada ou apagada.
+            As tags alimentam a busca e as conexões do Grafo.
+          </p>
+
+          {tagJob ? (
+            <>
+              <div className="tagjob-bar"><span style={{ width: `${Math.round((tagJob.done / Math.max(1, tagJob.total)) * 100)}%` }} /></div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-sm)', margin: '8px 0 var(--space-sm)' }}>
+                <MetaLabel>{tagJob.done} / {tagJob.total}</MetaLabel>
+                <span className="t-label tsec clamp-1" style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>{tagJob.title || ''}</span>
+              </div>
+              <PressableScale onClick={() => { stopTags.current = true }} className="btn btn-ghost btn-block" style={{ color: 'var(--text-secondary)' }}>
+                Interromper
+              </PressableScale>
+            </>
+          ) : (
+            <PressableScale
+              onClick={runBackfill}
+              className="btn btn-ghost btn-block"
+              disabled={!online || untagged === 0}
+              style={{ opacity: !online || untagged === 0 ? 0.6 : 1 }}
+            >
+              {untagged === 0 ? 'Todas as notas já têm tags' : `Gerar tags para ${untagged} nota${untagged === 1 ? '' : 's'}`}
+            </PressableScale>
+          )}
         </div>
 
         {/* Backup local */}

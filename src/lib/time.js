@@ -80,3 +80,12 @@ export function relativeFromNow(iso) {
   if (d < 7) return `HÁ ${d} D`
   return formatDayMeta(iso)
 }
+
+/** 'YYYY-MM-DD' + n dias (calendário local). Base do agendamento da revisão. */
+export function addDays(dayKey, n) {
+  const [y, m, d] = dayKey.split('-').map(Number)
+  const t = Date.UTC(y, m - 1, d) + Math.round(n) * 86400000
+  const dt = new Date(t)
+  const pad = (x) => String(x).padStart(2, '0')
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`
+}

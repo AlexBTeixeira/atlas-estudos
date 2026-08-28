@@ -1,0 +1,247 @@
+/* =========================================================================
+   Atlas v2 — estilos das telas de Notas (lista) e Grafo (constelação).
+   Mesma regra de ouro do tokens.css: preto e branco; o degradê de marca só
+   aparece nos momentos especiais (aqui: chip ativo e anel do nó em foco,
+   este desenhado no canvas). Categorias continuam se distinguindo por FORMA.
+   ========================================================================= */
+
+/* ---------- Controle segmentado (Lista / Grafo, ordenação) ---------- */
+.seg {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: var(--radius-pill);
+  background: var(--surface-muted); border: 1px solid var(--border);
+}
+.seg-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border: none; border-radius: var(--radius-pill);
+  background: transparent; color: var(--text-tertiary);
+  white-space: nowrap;
+  transition: background var(--motion-base), color var(--motion-base);
+}
+.seg-item[data-on] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
+@media (hover: hover) { .seg-item:not([data-on]):hover { color: var(--text-secondary); } }
+
+/* ---------- Campo de busca com ícone ---------- */
+.field-search {
+  display: flex; align-items: center; gap: var(--space-xs);
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: 0 12px;
+  color: var(--text-tertiary);
+  transition: border-color var(--motion-base);
+}
+.field-search:focus-within { border-color: var(--border-strong); }
+.field-search input {
+  flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+  padding: 11px 0; font-size: 15px; color: var(--text);
+}
+.field-search-clear {
+  border: none; background: none; color: var(--text-tertiary);
+  font-size: 20px; line-height: 1; padding: 0 2px;
+}
+
+/* ---------- Selos e tags (cards + painel do grafo) ---------- */
+.badge {
+  font-family: var(--font-mono); font-size: 9px; font-weight: 700; letter-spacing: 0.14em;
+  text-transform: uppercase; padding: 3px 6px; border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong); color: var(--text-secondary);
+  white-space: nowrap;
+}
+.tag-pill {
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em;
+  padding: 3px 8px; border-radius: var(--radius-pill);
+  background: var(--accent-subtle); color: var(--text-secondary);
+  white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis;
+}
+.tag-pill.is-more { background: transparent; color: var(--text-tertiary); }
+
+/* ---------- Tela de Notas ---------- */
+.notes-toolbar {
+  display: flex; flex-direction: column; gap: var(--space-sm);
+  margin-bottom: var(--space-lg);
+}
+.notes-filters { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
+.notes-sort {
+  display: flex; align-items: center; gap: var(--space-sm);
+  flex-wrap: wrap; justify-content: space-between;
+}
+
+.notes-section-head {
+  display: flex; align-items: center; gap: var(--space-sm);
+  margin: 0 0 var(--space-sm);
+}
+.notes-section-rule { flex: 1; height: 1px; background: var(--border); }
+
+.notes-grid {
+  display: grid; gap: var(--space-sm);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+}
+
+.note-card {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: var(--space-md);
+  text-align: left;
+}
+.note-card-top {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs);
+  color: var(--text-tertiary);
+}
+.note-card-course {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  color: var(--text-secondary);
+}
+.note-card-badges { display: inline-flex; gap: 5px; flex-shrink: 0; }
+.note-card-title { margin: 0; }
+.note-card-title.is-untitled { color: var(--text-tertiary); font-style: italic; }
+.note-card-snippet { margin: 0; }
+.note-card-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs);
+  margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.note-card-tags { display: inline-flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---------- Conexões da nota (no detalhe) ---------- */
+.conn-list { display: flex; flex-direction: column; gap: var(--space-xs); margin-top: 6px; }
+.conn-item {
+  display: flex; align-items: center; gap: var(--space-sm);
+  padding: 10px var(--space-sm); border-radius: var(--radius-md);
+  border: 1px solid var(--border); background: var(--surface-muted);
+}
+@media (hover: hover) { .conn-item:hover { border-color: var(--border-strong); } }
+
+/* ---------- Barra de progresso do backfill de tags (Configurações) ---------- */
+.tagjob-bar {
+  height: 4px; border-radius: 999px; overflow: hidden;
+  background: var(--surface-muted); border: 1px solid var(--border);
+}
+.tagjob-bar > span {
+  display: block; height: 100%;
+  background: var(--brand-gradient);
+  transition: width var(--motion-base) var(--ease-out);
+}
+
+/* ---------- Tela do Grafo ---------- */
+.graph-screen {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  gap: var(--space-sm);
+  padding: 0 var(--space-lg) var(--space-md);
+}
+.graph-toolbar { display: flex; flex-direction: column; gap: var(--space-xs); flex-shrink: 0; }
+.graph-search {
+  display: flex; align-items: center; gap: var(--space-xs);
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: 0 12px; color: var(--text-tertiary);
+}
+.graph-search input {
+  flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+  padding: 9px 0; font-size: 14px; color: var(--text);
+}
+.graph-search-clear { border: none; background: none; color: var(--text-tertiary); font-size: 19px; line-height: 1; }
+
+/* Chips e toggles rolam na horizontal para não roubarem altura do palco. */
+.graph-chips, .graph-toggles {
+  display: flex; align-items: center; gap: var(--space-xs); overflow-x: auto;
+  padding-bottom: 2px; scrollbar-width: none;
+}
+.graph-toggles-label { padding-right: 2px; }
+.graph-toggles .seg { padding: 2px; }
+.graph-toggles .seg-item { padding: 4px 9px; }
+.graph-panel-item .badge {
+  max-width: 96px; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0;
+}
+.graph-chips > *, .graph-toggles > * { flex-shrink: 0; }
+.graph-chips .chip { padding: 6px 12px; font-size: 13px; }
+
+.graph-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: var(--radius-pill);
+  border: 1px solid var(--border); background: transparent;
+  color: var(--text-tertiary);
+}
+.graph-toggle[data-on] { color: var(--text); border-color: var(--border-strong); }
+.graph-toggle-box {
+  width: 13px; height: 13px; border-radius: var(--radius-xs); flex-shrink: 0;
+  border: 1px solid var(--border-strong); display: grid; place-items: center;
+  font-size: 9px; line-height: 1; color: var(--accent-text);
+}
+.graph-toggle[data-on] .graph-toggle-box { background: var(--accent); border-color: var(--accent); }
+
+.graph-stage {
+  position: relative; flex: 1; min-height: 320px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background:
+    radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0) 0 0 / 26px 26px,
+    var(--surface);
+  overflow: hidden;
+}
+.graph-canvas-wrap { position: absolute; inset: 0; }
+.graph-canvas { display: block; width: 100%; height: 100%; }
+
+.graph-hud { position: absolute; z-index: 2; display: flex; align-items: center; gap: 6px; }
+.graph-hud-left {
+  left: var(--space-sm); bottom: var(--space-sm); pointer-events: none;
+  flex-direction: column; align-items: flex-start; gap: 4px;
+  max-width: min(62%, 460px);
+}
+
+/* Legenda das cores de agrupamento. Sem fundo próprio: o halo de texto do canvas
+   já garante leitura, e mais um cartão flutuante roubaria palco do mapa. */
+.graph-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.graph-legend-item { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); }
+.graph-legend-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
+/* Abaixo de 900px o app roda na coluna estreita do telefone (máx. 480px): a
+   legenda brigaria com os botões de zoom e com os próprios rótulos do mapa. */
+@media (max-width: 899px) { .graph-legend { display: none; } }
+.graph-hud-right { right: var(--space-sm); bottom: var(--space-sm); }
+.graph-btn {
+  min-width: 30px; height: 30px; padding: 0 8px;
+  border-radius: var(--radius-md); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text-secondary); font-size: 15px; line-height: 1;
+  display: inline-grid; place-items: center;
+}
+.graph-btn-wide { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; padding: 0 12px; }
+@media (hover: hover) { .graph-btn:hover { color: var(--text); border-color: var(--border-strong); } }
+
+.graph-tip {
+  position: absolute; z-index: 3; pointer-events: none;
+  max-width: 230px; padding: 8px 10px;
+  border-radius: var(--radius-md); border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-elevated) 94%, transparent);
+  backdrop-filter: blur(8px); box-shadow: var(--shadow-card);
+}
+
+.graph-panel {
+  position: absolute; z-index: 4;
+  left: var(--space-sm); right: var(--space-sm); bottom: calc(var(--space-sm) + 38px);
+  padding: var(--space-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-elevated);
+  max-height: 62%; overflow-y: auto;
+  animation: rise var(--motion-base) var(--ease-out) both;
+}
+.graph-panel-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.graph-panel-item {
+  display: flex; align-items: center; gap: var(--space-xs);
+  padding: 7px var(--space-xs); border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+@media (hover: hover) { .graph-panel-item:hover { background: var(--accent-subtle); } }
+.dot-kind { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-secondary); }
+.dot-kind[data-kind='course'] { border-radius: 2px; background: var(--text); }
+.dot-kind[data-kind='tag'] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-tertiary); }
+
+@media (min-width: 900px) {
+  .graph-screen { padding: 0 var(--space-xl) var(--space-lg); }
+  .graph-toolbar { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .graph-search { width: 260px; flex-shrink: 0; }
+  .graph-chips { flex: 1; min-width: 200px; flex-wrap: wrap; overflow-x: visible; }
+  .graph-panel {
+    left: auto; right: var(--space-sm); top: var(--space-sm); bottom: auto;
+    width: 292px; max-height: calc(100% - 2 * var(--space-sm) - 40px);
+  }
+}
+@media (min-width: 1600px) {
+  .graph-screen { padding-left: var(--space-xxl); padding-right: var(--space-xxl); }
+}

@@ -32,10 +32,29 @@ export function MetaLabel({ children, micro = false, color = 'var(--text-tertiar
   )
 }
 
-/** Marca "Atlas." — case natural, o ponto recebe o degradê via background-clip. */
-export function Logo({ word = 'Atlas', size = 22 }) {
+/**
+ * Marca "Atlas." — case natural, o ponto recebe o degradê via background-clip.
+ *
+ * Com `onSync`, o logo vira o atalho de SINCRONIZAR AGORA (duplo clique / duplo
+ * toque). Fica aqui, e não num botão próprio, porque o app é local-first: o sync
+ * é automático e um botão permanente na navegação sugeriria que é preciso
+ * apertá-lo. O ponto da marca pulsa enquanto sincroniza — é o único feedback
+ * necessário, e o toast diz o resultado.
+ */
+export function Logo({ word = 'Atlas', size = 22, onSync, syncing = false }) {
   return (
-    <span className="t-sectionTitle" style={{ fontSize: size, letterSpacing: '-0.02em' }}>
+    <span
+      className="t-sectionTitle atlas-logo"
+      data-syncing={syncing ? '' : undefined}
+      onDoubleClick={onSync}
+      title={onSync ? 'Duplo clique para sincronizar agora' : undefined}
+      style={{
+        fontSize: size, letterSpacing: '-0.02em',
+        cursor: onSync ? 'pointer' : undefined,
+        userSelect: onSync ? 'none' : undefined,
+        WebkitUserSelect: onSync ? 'none' : undefined
+      }}
+    >
       {word}
       <span className="brand-text">.</span>
     </span>

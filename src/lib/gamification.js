@@ -14,7 +14,9 @@ export const ACHIEVEMENTS = {
   streak_30:                  { title: 'Mês implacável',         glyph: 'diamond', hint: '30 dias seguidos de estudo.' },
   '10h_curso':                { title: '10 horas num curso',     glyph: 'circle',  hint: 'Acumulou 10 h de foco num único curso.' },
   primeira_nota_enriquecida:  { title: 'Enriquecedor',          glyph: 'leaf',    hint: 'Enriqueceu a primeira nota com IA.' },
-  primeira_exportacao_notion: { title: 'Exportador',            glyph: 'square',  hint: 'Exportou a primeira nota pro Notion.' }
+  primeira_exportacao_notion: { title: 'Exportador',            glyph: 'square',  hint: 'Exportou a primeira nota pro Notion.' },
+  primeira_revisao:           { title: 'Primeira revisão',       glyph: 'triangle', hint: 'Respondeu a primeira sessão de revisão espaçada.' },
+  meta_revisao_batida:        { title: 'Meta de revisão',        glyph: 'bag',     hint: 'Cumpriu a meta diária de revisão (itens do dia).' }
 }
 
 async function unlock(slug, bag) {

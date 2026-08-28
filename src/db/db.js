@@ -35,6 +35,16 @@ db.version(3).stores({
   tasks: 'id, course_id, due_date, status, updated_at, created_at'
 })
 
+// v4: revisão espaçada. `review_items` guarda questão objetiva E flashcard na MESMA
+// tabela (o agendamento é o mesmo — ver lib/srs.js); `kind` separa os dois.
+// `review_logs` é append-only: uma linha por resposta. É de propósito que não seja
+// um contador agregado por dia — contador com last-write-wins entre dispositivos
+// perde respostas; log append-only funde sem conflito.
+db.version(4).stores({
+  review_items: 'id, note_id, course_id, kind, due_date, state, updated_at, created_at',
+  review_logs: 'id, item_id, note_id, day, rated_at'
+})
+
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2))
 

@@ -9,6 +9,8 @@ import CourseDetail from './screens/CourseDetail.jsx'
 import SessionScreen from './screens/Session.jsx'
 import Calendar from './screens/Calendar.jsx'
 import Notes from './screens/Notes.jsx'
+import Graph from './screens/Graph.jsx'
+import Review from './screens/Review.jsx'
 import NoteDetail from './screens/NoteDetail.jsx'
 import Settings from './screens/Settings.jsx'
 
@@ -18,17 +20,23 @@ const SCREENS = {
   session: SessionScreen,
   calendar: Calendar,
   notes: Notes,
+  graph: Graph,
+  review: Review,
   more: Settings
 }
+
+// "Grafo" é uma visão irmã de "Notas": a navegação continua marcando Notas.
+const NAV_ALIAS = { graph: 'notes' }
 
 export default function App() {
   const { tab, setTab, overlay, closeOverlay, toasts, dismissToast, needsAuth, ready, headerNav } = useApp()
   const Active = SCREENS[tab] || Dashboard
+  const navTab = NAV_ALIAS[tab] || tab
 
   return (
     <div className={`app-shell ${headerNav ? 'nav-header' : 'nav-side'}`}>
       {/* Desktop: ou trilha lateral (padrão) ou navegação em header (toggle em Configurações). */}
-      {headerNav ? <TopBar active={tab} onChange={setTab} /> : <SideRail active={tab} onChange={setTab} />}
+      {headerNav ? <TopBar active={navTab} onChange={setTab} /> : <SideRail active={navTab} onChange={setTab} />}
 
       <main className="app-main">
         {needsAuth && tab !== 'more' && <AuthBanner onResolve={() => setTab('more')} />}
@@ -38,7 +46,7 @@ export default function App() {
         {overlay?.type === 'note' && <NoteDetail id={overlay.id} onClose={closeOverlay} />}
       </main>
 
-      <TabBar active={tab} onChange={setTab} />
+      <TabBar active={navTab} onChange={setTab} />
 
       <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </div>

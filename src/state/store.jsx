@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { db, uid, ensureGamification, getSetting, setSetting } from '../db/db.js'
-import { pullFromServer } from '../db/repo.js'
+import { pullFromServer, syncNow as runSync } from '../db/repo.js'
 import { localDayKey } from '../lib/time.js'
 import { splitReminders, reminderMessage } from '../lib/tasks.js'
 
@@ -12,13 +12,14 @@ const Ctx = createContext(null)
 export const useApp = () => useContext(Ctx)
 
 export function AppProvider({ children }) {
-  const [tab, setTab] = useState('today')
+  const [tab, setTabState] = useState('today')
   const [overlay, setOverlay] = useState(null) // { type: 'course'|'note', id }
   const [theme, setTheme] = useState('auto')
   const [headerNav, setHeaderNavState] = useState(false) // desktop: navegação em header no topo (vs. trilha lateral)
   const [toasts, setToasts] = useState([]) // fila unificada: conquistas + avisos efêmeros
   const [needsAuth, setNeedsAuth] = useState(false) // 401 do Worker (token ausente/ inválido)
   const [ready, setReady] = useState(false)
+  const [syncing, setSyncing] = useState(false) // sincronização sob demanda em andamento
 
   // Bootstrap: garante gamificação e tema; sobe pendências e baixa do servidor.
   useEffect(() => {
@@ -85,6 +86,34 @@ export function AppProvider({ children }) {
     setToasts((q) => [...q, { id: uid(), type: 'message', message }])
   }, [])
 
+  /**
+   * Sincronizar AGORA — o duplo clique no logo (e o botão de Configurações).
+   *
+   * O app já sincroniza sozinho no boot, ao reconectar e ao voltar o foco; isto
+   * existe para o momento em que se está olhando para a tela e querendo ter
+   * certeza. Por isso ele SEMPRE responde alguma coisa: subiu N, ficou travado,
+   * está offline. Um sync silencioso é indistinguível de um sync que não rodou.
+   */
+  const syncNow = useCallback(async () => {
+    if (syncing) return
+    if (!navigator.onLine) { notify('Sem conexão. Tudo continua salvo aqui e sobe quando voltar.'); return }
+    setSyncing(true)
+    try {
+      const r = await runSync()
+      if (r?.skipped) { notify('Sincronização já em andamento…'); return }
+      if (r?.offline || r?.pullFailed) { notify('Servidor inalcançável agora. Nada foi perdido — tenta de novo depois.'); return }
+      if (r?.stuck) {
+        notify(`${r.sent || 0} enviados · ${r.stuck} travados. Veja o motivo em Mais → Sincronização.`)
+      } else if (r?.sent) {
+        notify(`Sincronizado · ${r.sent} ${r.sent === 1 ? 'alteração enviada' : 'alterações enviadas'}.`)
+      } else {
+        notify('Sincronizado. Nada pendente.')
+      }
+    } catch (e) {
+      notify('Falha ao sincronizar: ' + (e?.message || e))
+    } finally { setSyncing(false) }
+  }, [syncing, notify])
+
   // Lembrete in-app de tarefas atrasadas / vencendo nos próximos dias. Deduplicado
   // por dia (setting `last_task_reminder`) para não repetir a cada foco/abertura.
   const runTaskReminders = useCallback(async () => {
@@ -110,12 +139,25 @@ export function AppProvider({ children }) {
   const openCourse = useCallback((id) => setOverlay({ type: 'course', id }), [])
   const openNote = useCallback((id) => setOverlay({ type: 'note', id }), [])
   const closeOverlay = useCallback(() => setOverlay(null), [])
-  const goSession = useCallback(() => setTab('session'), [])
+
+  /**
+   * Trocar de aba SEMPRE fecha o overlay aberto (detalhe de curso/nota).
+   * Sem isto, o overlay continua por cima da tela nova: os botões da navegação
+   * respondem, mas a tela parece não mudar — era o bug de "não consigo trocar
+   * de tela dependendo do que está aberto".
+   */
+  const setTab = useCallback((next) => {
+    setOverlay(null)
+    setTabState(next)
+  }, [])
+
+  const goSession = useCallback(() => setTab('session'), [setTab])
 
   const value = {
     tab, setTab, overlay, openCourse, openNote, closeOverlay, goSession,
     theme, changeTheme, headerNav, setHeaderNav,
-    toasts, celebrate, notify, dismissToast, needsAuth, ready, db
+    toasts, celebrate, notify, dismissToast, needsAuth, ready, db,
+    syncNow, syncing
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

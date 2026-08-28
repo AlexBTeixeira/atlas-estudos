@@ -14,6 +14,23 @@ CREATE TABLE IF NOT EXISTS tasks (
   completed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT ''
 );
 DELETE FROM tasks;
+-- review_items/review_logs podem não existir em bancos antigos (migração 0003).
+CREATE TABLE IF NOT EXISTS review_items (
+  id TEXT PRIMARY KEY, note_id TEXT, course_id TEXT, kind TEXT NOT NULL DEFAULT 'flashcard',
+  front TEXT NOT NULL, back TEXT, options TEXT NOT NULL DEFAULT '[]', answer_index INTEGER,
+  source TEXT, due_date TEXT, interval_days INTEGER NOT NULL DEFAULT 0, ease REAL NOT NULL DEFAULT 2.5,
+  reps INTEGER NOT NULL DEFAULT 0, lapses INTEGER NOT NULL DEFAULT 0, last_grade INTEGER,
+  last_reviewed_at TEXT, state TEXT NOT NULL DEFAULT 'new', suspended INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS review_logs (
+  id TEXT PRIMARY KEY, item_id TEXT NOT NULL, note_id TEXT, course_id TEXT, kind TEXT,
+  grade INTEGER NOT NULL, correct INTEGER, seconds INTEGER NOT NULL DEFAULT 0,
+  day TEXT NOT NULL, rated_at TEXT NOT NULL
+);
+DELETE FROM review_items;
+DELETE FROM review_logs;
+
 DELETE FROM courses;
 
 -- rate_limits pode não existir em bancos antigos: garante antes de limpar.

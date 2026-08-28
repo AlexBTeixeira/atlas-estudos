@@ -7,6 +7,9 @@ import { saveNote, deleteNote, startSession } from '../db/repo.js'
 import { api } from '../api/client.js'
 import { unlockSlug } from '../lib/gamification.js'
 import { toMarkers, fromMarkers, expandPlaceholders, handleImagePaste, placeholderIds } from '../lib/images.js'
+import { noteConnections } from '../lib/graph.js'
+import { generateReviewForNote, syncItemsCourse, deleteReviewItem, resetReviewItem } from '../db/review-repo.js'
+import { KIND_LABEL, parseOptions } from '../lib/review.js'
 import { useApp } from '../state/store.jsx'
 import { MetaLabel, PressableScale } from '../components/primitives.jsx'
 import CategoryGlyph from '../components/CategoryGlyph.jsx'
@@ -14,17 +17,22 @@ import Overlay from '../components/Overlay.jsx'
 import Sheet from '../components/Sheet.jsx'
 
 export default function NoteDetail({ id, onClose }) {
-  const { celebrate, goSession } = useApp()
+  const { celebrate, goSession, openNote } = useApp()
   const note = useLiveQuery(() => db.notes.get(id), [id])
   const courses = useLiveQuery(() => db.courses.filter((c) => !c.archived).toArray(), [], [])
+  const allNotes = useLiveQuery(() => db.notes.toArray(), [], [])
+  const reviewItems = useLiveQuery(() => db.review_items.where('note_id').equals(id).toArray(), [id], [])
   const [tab, setTab] = useState('original') // 'original' | 'enriched'
   const [busy, setBusy] = useState(null) // 'ai' | 'export'
   const [error, setError] = useState('')
   const [exportOpen, setExportOpen] = useState(false)
+  const [reviewMsg, setReviewMsg] = useState('')
   const [text, setText] = useState('')
+  const [titleDraft, setTitleDraft] = useState('')
   const [enrichedView, setEnrichedView] = useState('') // enriquecido com imagens expandidas (base64) p/ a prévia
   const loadedFor = useRef(null)
   const saveTimer = useRef(null)
+  const titleTimer = useRef(null)
   const editorRef = useRef(null)
   const caretRef = useRef(null)
 
@@ -33,6 +41,7 @@ export default function NoteDetail({ id, onClose }) {
     if (!note || loadedFor.current === note.id) return
     loadedFor.current = note.id
     setText(note.original_text || '')
+    setTitleDraft(note.title && note.title !== 'Sem título' ? note.title : '')
   }, [note])
 
   // Expande os placeholders de imagem (→ base64) só para renderizar a prévia enriquecida.
@@ -51,6 +60,10 @@ export default function NoteDetail({ id, onClose }) {
     editorRef.current.focus()
     try { editorRef.current.setSelectionRange(pos, pos) } catch {}
   }, [text])
+
+  // Conexões desta nota: os `[[links]]` que ela faz, quem aponta de volta para
+  // ela, e notas que compartilham tags. É a mesma relação desenhada no Grafo.
+  const conn = useMemo(() => noteConnections(note, allNotes || []), [note, allNotes])
 
   function onPaste(e) {
     handleImagePaste(e, {
@@ -76,8 +89,29 @@ export default function NoteDetail({ id, onClose }) {
     }, 600)
   }
 
+  // Título editável à mão (debounced). Vazio volta a "Sem título" — aí o autosave
+  // do texto pode voltar a derivar o título da 1ª linha.
+  function onTitleChange(value) {
+    setTitleDraft(value)
+    clearTimeout(titleTimer.current)
+    titleTimer.current = setTimeout(() => {
+      saveNote({ id, title: value.trim() || 'Sem título' })
+    }, 600)
+  }
+
+  function removeNote() {
+    if (!window.confirm('Excluir esta nota? Isto não pode ser desfeito.')) return
+    clearTimeout(saveTimer.current)
+    clearTimeout(titleTimer.current)
+    deleteNote(id)
+    onClose()
+  }
+
   function linkCourse(course_id) {
     saveNote({ id, course_id })
+    // As questões/flashcards herdam o curso da nota: sem isto, o filtro por curso
+    // na Revisão ignoraria o material de uma nota revinculada depois.
+    syncItemsCourse(id, course_id)
   }
 
   // Retoma o estudo a partir desta nota: abre uma sessão vinculada (continua a captura).
@@ -91,12 +125,20 @@ export default function NoteDetail({ id, onClose }) {
 
   async function enrich() {
     setError(''); setBusy('ai')
+    let enriched = null
     try {
       // Troca as imagens por ___IMAGE_MARKER_N___ (a IA preserva); restaura depois.
       const { markered, map } = toMarkers(note.original_text)
       const { enriched_text, tags, title } = await api.enrich({ text: markered, course_id: note.course_id })
       const patch = { id, enriched_text: fromMarkers(enriched_text, map) }
-      if (tags?.length) patch.tags = JSON.stringify(tags) // curadoria por IA → alimenta a busca
+      // Curadoria por IA. `generateTags` falha em silêncio no Worker (devolve []),
+      // então tentamos de novo pelo endpoint dedicado — assim toda nota enriquecida
+      // sai com tags, que é o que alimenta a busca e as conexões do Grafo.
+      let finalTags = tags
+      if (!finalTags?.length) {
+        try { finalTags = (await api.tags(markered.slice(0, 6000)))?.tags } catch {}
+      }
+      if (finalTags?.length) patch.tags = JSON.stringify(finalTags)
       // Título da IA substitui o derivado das primeiras palavras (preserva um título digitado à mão).
       if (title) {
         const auto = firstLineTitle(note.original_text)
@@ -105,8 +147,32 @@ export default function NoteDetail({ id, onClose }) {
       await saveNote(patch)
       celebrate(await unlockSlug('primeira_nota_enriquecida'))
       setTab('enriched')
+      enriched = { ...note, ...patch }
     } catch (e) {
       setError('Não foi possível enriquecer agora. ' + e.message)
+    } finally { setBusy(null) }
+
+    // Enriqueceu → já vira material de revisão. Roda FORA do try acima (e não como
+    // mais um campo do /ai/enrich) de propósito: o texto enriquecido aparece na hora
+    // e a geração das questões acontece depois, sem segurar a leitura. A nota
+    // recém-salva vai à mão porque o `useLiveQuery` ainda não reagiu à escrita.
+    if (enriched) await genReview({ replace: true, silent: true, note: enriched })
+  }
+
+  /**
+   * Gera (ou regera) as questões objetivas e os flashcards desta nota.
+   * `silent` = disparado automaticamente após o enriquecimento: falha vira aviso
+   * discreto na seção de Revisão, nunca um erro no meio da leitura da nota.
+   */
+  async function genReview({ replace = false, silent = false, note: source } = {}) {
+    setBusy('review'); setReviewMsg('')
+    try {
+      const r = await generateReviewForNote(source || note, { replace })
+      setReviewMsg(`${r.questions} questões e ${r.flashcards} flashcards prontos para revisar.`)
+    } catch (e) {
+      const msg = 'Não foi possível gerar a revisão. ' + (e?.message || e)
+      if (silent) setReviewMsg(msg)
+      else setError(msg)
     } finally { setBusy(null) }
   }
 
@@ -120,10 +186,23 @@ export default function NoteDetail({ id, onClose }) {
       onClose={onClose}
       title={note.title || 'Sem título'}
       kicker={note.notion_url ? 'NO NOTION' : hasEnriched ? 'ENRIQUECIDA' : 'RASCUNHO'}
-      actions={
-        <PressableScale onClick={() => { deleteNote(id); onClose() }} style={{ background: 'none', border: 'none', fontSize: 16, padding: 8, color: 'var(--text-secondary)' }}>✕</PressableScale>
-      }
     >
+      {/* Título editável à mão */}
+      <div style={{ marginBottom: 'var(--space-md)' }}>
+        <MetaLabel>Título</MetaLabel>
+        <input
+          value={titleDraft}
+          onChange={(e) => onTitleChange(e.target.value)}
+          placeholder="Sem título"
+          style={{
+            width: '100%', marginTop: 6, display: 'block',
+            background: 'transparent', color: 'var(--text)',
+            border: 'none', borderBottom: '1px solid var(--border)', outline: 'none',
+            fontFamily: 'var(--font-display)', fontSize: 18, padding: '4px 0'
+          }}
+        />
+      </div>
+
       {/* Curso vinculado */}
       <div style={{ marginBottom: 'var(--space-md)' }}>
         <MetaLabel>Curso</MetaLabel>
@@ -148,6 +227,9 @@ export default function NoteDetail({ id, onClose }) {
           </div>
         </div>
       )}
+
+      {/* Conexões (alimentam o Grafo) */}
+      <Connections conn={conn} onOpen={openNote} />
 
       {/* Alternância original / enriquecida */}
       <div style={{ display: 'flex', gap: 'var(--space-xs)', marginBottom: 'var(--space-md)' }}>
@@ -174,7 +256,7 @@ export default function NoteDetail({ id, onClose }) {
               value={text}
               onChange={(e) => onType(e.target.value)}
               onPaste={onPaste}
-              placeholder="Escreva o conteúdo da nota — salva sozinho, funciona offline. Cole imagens com Ctrl+V."
+              placeholder="Escreva o conteúdo da nota — salva sozinho, funciona offline. Cole imagens com Ctrl+V e cite outra nota com [[Título da nota]]."
               style={{
                 width: '100%', minHeight: 260, resize: 'vertical', display: 'block',
                 background: 'transparent', color: 'var(--text)', border: 'none', outline: 'none',
@@ -185,6 +267,15 @@ export default function NoteDetail({ id, onClose }) {
           </>
         )}
       </div>
+
+      {/* Revisão gerada a partir desta nota */}
+      <ReviewSection
+        items={reviewItems || []}
+        busy={busy === 'review'}
+        message={reviewMsg}
+        onGenerate={() => genReview({ replace: (reviewItems || []).length > 0 })}
+        canGenerate={(note.original_text || '').trim().length >= 120}
+      />
 
       {/* Ações */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
@@ -198,6 +289,9 @@ export default function NoteDetail({ id, onClose }) {
           Exportar pro Notion
         </PressableScale>
         <PressableScale onClick={copy} className="btn btn-ghost btn-block">Copiar</PressableScale>
+        <PressableScale onClick={removeNote} className="btn btn-ghost btn-block" style={{ marginTop: 'var(--space-md)', color: 'var(--text-secondary)' }}>
+          Excluir nota
+        </PressableScale>
       </div>
 
       <ExportSheet
@@ -374,6 +468,41 @@ function List({ items, onPick, empty, busy, glyph }) {
   )
 }
 
+/**
+ * Conexões da nota — o que dá sentido ao Grafo dentro do próprio detalhe:
+ *  · "Cita": links `[[Título]]` escritos nesta nota e que resolvem para outra nota.
+ *  · "Citada por": backlinks (quem escreveu `[[esta nota]]`).
+ *  · "Relacionadas": notas que compartilham tags da curadoria por IA.
+ */
+function Connections({ conn, onOpen }) {
+  const groups = [
+    { key: 'out', label: 'Cita', items: conn.outgoing },
+    { key: 'back', label: 'Citada por', items: conn.backlinks },
+    { key: 'rel', label: 'Relacionadas por tags', items: conn.related.map((r) => r.note) }
+  ].filter((g) => g.items.length > 0)
+
+  if (!groups.length) return null
+
+  return (
+    <div style={{ marginBottom: 'var(--space-md)' }}>
+      {groups.map((g) => (
+        <div key={g.key} style={{ marginBottom: 'var(--space-sm)' }}>
+          <MetaLabel>{g.label}</MetaLabel>
+          <div className="conn-list">
+            {g.items.slice(0, 6).map((n) => (
+              <PressableScale as="div" key={n.id} onClick={() => onOpen(n.id)} className="conn-item">
+                <span className="dot-kind" />
+                <span className="t-label clamp-1" style={{ flex: 1, minWidth: 0 }}>{n.title || 'Sem título'}</span>
+                <span className="tter" style={{ fontSize: 16, flexShrink: 0 }}>›</span>
+              </PressableScale>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** Miniaturas das imagens coladas presentes no texto (confirma que o paste funcionou). */
 function ImageStrip({ text }) {
   const ids = useMemo(() => [...new Set(placeholderIds(text))], [text])
@@ -402,4 +531,106 @@ function firstLineTitle(text) {
 /** Lê o campo tags (JSON string) de forma tolerante. */
 function parseTags(raw) {
   try { const a = JSON.parse(raw || '[]'); return Array.isArray(a) ? a : [] } catch { return [] }
+}
+
+
+/**
+ * Revisão desta nota — as questões objetivas e os flashcards que a IA extraiu.
+ *
+ * Fica no detalhe da nota (e não só na tela de Revisão) por dois motivos: é aqui
+ * que dá para conferir se a IA entendeu o conteúdo, e é aqui que se apaga um item
+ * ruim antes que ele volte para sempre na fila. Regerar substitui só os itens da
+ * IA — e o agendamento dos recriados começa do zero, que é o certo: a nota mudou,
+ * a memória sobre ela também.
+ */
+function ReviewSection({ items, busy, message, onGenerate, canGenerate }) {
+  const [open, setOpen] = useState(false)
+  const questions = items.filter((i) => i.kind === 'question')
+  const flashcards = items.filter((i) => i.kind === 'flashcard')
+
+  return (
+    <section style={{ marginBottom: 'var(--space-lg)' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 'var(--space-sm)', marginBottom: 'var(--space-xs)' }}>
+        <MetaLabel>Revisão</MetaLabel>
+        {items.length > 0 && (
+          <PressableScale onClick={() => setOpen((o) => !o)} className="chip" style={{ padding: '5px 11px', fontSize: 13 }}>
+            {open ? 'Ocultar' : 'Ver itens'}
+          </PressableScale>
+        )}
+      </div>
+
+      <div className="card" style={{ padding: 'var(--space-md)' }}>
+        {items.length > 0 ? (
+          <p className="t-body" style={{ margin: '0 0 var(--space-sm)' }}>
+            <strong>{questions.length}</strong> {questions.length === 1 ? 'questão' : 'questões'} e{' '}
+            <strong>{flashcards.length}</strong> {flashcards.length === 1 ? 'flashcard' : 'flashcards'} desta nota.
+          </p>
+        ) : (
+          <p className="t-body tsec" style={{ margin: '0 0 var(--space-sm)' }}>
+            {canGenerate
+              ? 'Ainda sem material de revisão. Enriquecer a nota já gera — ou gere agora.'
+              : 'Escreva um pouco mais para a IA conseguir extrair questões e flashcards.'}
+          </p>
+        )}
+
+        {message && <p className="t-meta uppercase tsec" style={{ margin: '0 0 var(--space-sm)' }}>{message}</p>}
+
+        {open && items.length > 0 && (
+          <div style={{ margin: '0 0 var(--space-sm)' }}>
+            {items.map((it) => <ReviewItemRow key={it.id} item={it} />)}
+          </div>
+        )}
+
+        <PressableScale onClick={onGenerate} className="btn btn-ghost btn-block" disabled={busy || !canGenerate}>
+          {busy ? 'Gerando…' : items.length ? 'Regerar com IA' : 'Gerar questões e flashcards'}
+        </PressableScale>
+      </div>
+    </section>
+  )
+}
+
+/** Uma questão/flashcard no detalhe: revela a resposta e permite apagar ou reiniciar. */
+function ReviewItemRow({ item }) {
+  const [show, setShow] = useState(false)
+  const options = parseOptions(item.options)
+
+  return (
+    <div className="rev-item-row" style={{ flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-xs)', width: '100%' }}>
+        <span className="badge" style={{ marginTop: 2, flexShrink: 0 }}>{KIND_LABEL[item.kind]}</span>
+        <PressableScale
+          as="div"
+          onClick={() => setShow((v) => !v)}
+          className="t-label"
+          style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', textAlign: 'left', overflowWrap: 'anywhere' }}
+        >
+          {item.front}
+        </PressableScale>
+        <MetaLabel style={{ flexShrink: 0 }}>{item.state === 'new' ? 'NOVO' : item.interval_days + 'D'}</MetaLabel>
+      </div>
+
+      {show && (
+        <div style={{ width: '100%', paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+          {options.length > 0 && (
+            <ol style={{ margin: '0 0 6px', paddingLeft: '1.2em' }}>
+              {options.map((o, i) => (
+                <li
+                  key={i}
+                  className="t-body"
+                  style={{ fontWeight: i === item.answer_index ? 700 : 400, color: i === item.answer_index ? 'var(--text)' : 'var(--text-secondary)' }}
+                >
+                  {o}
+                </li>
+              ))}
+            </ol>
+          )}
+          {item.back && <p className="t-body tsec" style={{ margin: '0 0 6px' }}>{item.back}</p>}
+          <div style={{ display: 'flex', gap: 'var(--space-xs)', flexWrap: 'wrap' }}>
+            <PressableScale onClick={() => resetReviewItem(item.id)} className="chip" style={{ padding: '5px 11px', fontSize: 13 }}>Reiniciar</PressableScale>
+            <PressableScale onClick={() => deleteReviewItem(item.id)} className="chip" style={{ padding: '5px 11px', fontSize: 13 }}>Excluir</PressableScale>
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }

@@ -1,7 +1,8 @@
 import { db, uid, nowISO } from './db.js'
-import { api, enqueue, flushOutbox } from '../api/client.js'
+import { api, enqueue, flushOutbox, outboxSnapshot } from '../api/client.js'
 import { recomputeGamification } from '../lib/gamification.js'
 import { placeholderIds } from '../lib/images.js'
+import { pullReview, deleteReviewItemsOfNote } from './review-repo.js'
 
 /**
  * Repositório local-first: toda escrita grava no IndexedDB (instantâneo, offline)
@@ -16,17 +17,19 @@ import { placeholderIds } from '../lib/images.js'
  */
 let pulling = false
 export async function pullFromServer() {
-  if (pulling || !navigator.onLine) return
+  if (pulling) return { skipped: true }
+  if (!navigator.onLine) return { offline: true }
   pulling = true
   try {
-    await flushOutbox() // sobe pendências antes de baixar (evita sobrescrever local não-sincronizado)
+    // sobe pendências antes de baixar (evita sobrescrever local não-sincronizado)
+    const push = await flushOutbox()
     let courses, goals, notes, sessions, tasks
     try {
       ;[courses, goals, notes, sessions, tasks] = await Promise.all([
         api.getCourses(), api.getGoals(), api.getNotes(), api.getSessions(), api.getTasks()
       ])
-    } catch {
-      return // servidor indisponível: segue 100% local
+    } catch (e) {
+      return { ...push, pullFailed: true, error: e?.detail || e?.message || '' } // servidor indisponível: segue 100% local
     }
 
     await db.transaction('rw', db.courses, db.goals, db.notes, db.study_sessions, db.tasks, async () => {
@@ -57,10 +60,60 @@ export async function pullFromServer() {
       }
     })
 
+    // Revisão desce depois das notas: os itens referenciam `note_id` no D1
+    // (FK com ON DELETE CASCADE) e a ordem evita item órfão no Dexie.
+    await pullReview()
+
     await recomputeGamification()
+    return {
+      ...push,
+      pulled: {
+        courses: courses?.length || 0, goals: goals?.length || 0, notes: notes?.length || 0,
+        sessions: sessions?.length || 0, tasks: tasks?.length || 0
+      }
+    }
   } finally {
     pulling = false
   }
+}
+
+/**
+ * Sincronização SOB DEMANDA (duplo clique no logo, botão de Configurações):
+ * sobe a fila, baixa o que mudou e devolve o que aconteceu de verdade —
+ * inclusive quantas pendências continuam travadas depois de tentar.
+ */
+export async function syncNow() {
+  const before = await db.outbox.count()
+  const r = (await pullFromServer()) || {}
+  const pending = await db.outbox.count()
+  const stuck = (await outboxSnapshot(200)).filter((i) => i.blocked)
+  return { ...r, before, pending, stuck: stuck.length, firstError: stuck[0]?.error || null }
+}
+
+/**
+ * Registros locais que apontam para um pai que NÃO existe localmente. É a causa
+ * clássica de pendência eterna: o D1 tem FK, então uma nota cujo curso sumiu, ou
+ * um item de revisão cuja nota foi apagada, é recusado para sempre — e nenhum
+ * "reenviar" resolve, porque o pai não existe em lugar nenhum para ser enviado
+ * antes. Só DIAGNOSTICA (não altera nem apaga nada).
+ */
+export async function findOrphans() {
+  const [courses, notes, sessions, goals, tasks, items] = await Promise.all([
+    db.courses.toArray(), db.notes.toArray(), db.study_sessions.toArray(),
+    db.goals.toArray(), db.tasks.toArray(), db.review_items.toArray()
+  ])
+  const courseIds = new Set(courses.map((c) => c.id))
+  const noteIds = new Set(notes.map((n) => n.id))
+  const out = []
+  const semCurso = (r) => r.course_id && !courseIds.has(r.course_id)
+  for (const n of notes) if (semCurso(n)) out.push({ kind: 'Nota', id: n.id, title: n.title, missing: 'curso' })
+  for (const s of sessions) if (semCurso(s)) out.push({ kind: 'Sessão', id: s.id, title: s.started_at, missing: 'curso' })
+  for (const g of goals) if (semCurso(g)) out.push({ kind: 'Meta', id: g.id, title: g.kind, missing: 'curso' })
+  for (const t of tasks) if (semCurso(t)) out.push({ kind: 'Tarefa', id: t.id, title: t.title, missing: 'curso' })
+  for (const i of items) {
+    if (i.note_id && !noteIds.has(i.note_id)) out.push({ kind: 'Revisão', id: i.id, title: i.front, missing: 'nota' })
+  }
+  return out
 }
 
 /**
@@ -72,18 +125,34 @@ export async function pullFromServer() {
  * Devolve a contagem reenviada.
  */
 export async function pushAllToServer() {
-  const [courses, goals, notes, sessions, tasks] = await Promise.all([
-    db.courses.toArray(), db.goals.toArray(), db.notes.toArray(), db.study_sessions.toArray(), db.tasks.toArray()
+  const [courses, goals, notes, sessions, tasks, reviewItems, reviewLogs] = await Promise.all([
+    db.courses.toArray(), db.goals.toArray(), db.notes.toArray(), db.study_sessions.toArray(), db.tasks.toArray(),
+    db.review_items.toArray(), db.review_logs.toArray()
   ])
   for (const c of courses) await enqueue('course', 'upsert', c, c.id)
   for (const g of goals) await enqueue('goal', 'upsert', g, g.id)
   for (const n of notes) await enqueue('note', 'upsert', n, n.id)
   for (const s of sessions) await enqueue('session', 'upsert', s, s.id)
   for (const t of tasks) await enqueue('task', 'upsert', t, t.id)
+  // Revisão sobe em lotes de 50 (uma requisição por lote em vez de uma por item).
+  for (let i = 0; i < reviewItems.length; i += 50) {
+    const chunk = reviewItems.slice(i, i + 50)
+    await enqueue('review_item', 'bulk', { items: chunk }, chunk[0].id)
+  }
+  for (let i = 0; i < reviewLogs.length; i += 100) {
+    const chunk = reviewLogs.slice(i, i + 100)
+    await enqueue('review_log', 'insert', { logs: chunk }, chunk[0].id)
+  }
   // 1º flush põe os cursos no remoto; 2º drena notas/sessões/tarefas que estavam presas atrás deles.
   await flushOutbox()
-  await flushOutbox()
-  return { courses: courses.length, goals: goals.length, notes: notes.length, sessions: sessions.length, tasks: tasks.length }
+  const r = await flushOutbox()
+  return {
+    courses: courses.length, goals: goals.length, notes: notes.length,
+    sessions: sessions.length, tasks: tasks.length, reviewItems: reviewItems.length,
+    // O que de fato subiu, e o que o servidor recusou: dizer "reenviado: 120 notas"
+    // quando 6 registros voltaram com erro é o que fazia o número pendente não sair do lugar.
+    sent: r.sent || 0, stuck: r.stuck || 0, pending: r.pending ?? 0, offline: !!r.offline
+  }
 }
 
 // ---------------- Cursos ----------------
@@ -163,12 +232,66 @@ export async function saveNote(partial) {
   flushOutbox()
   return row
 }
+/** Lê o campo `tags` (JSON string) de uma nota de forma tolerante. */
+function readTags(raw) {
+  try { const a = JSON.parse(raw || '[]'); return Array.isArray(a) ? a.filter(Boolean) : [] } catch { return [] }
+}
+
+/** Notas SEM tags — as candidatas ao backfill (nota vazia não conta). */
+export async function notesMissingTags() {
+  const all = await db.notes.toArray()
+  return all.filter((n) => readTags(n.tags).length === 0 && (n.original_text || n.enriched_text || '').trim().length > 40)
+}
+
+/**
+ * Backfill de tags para notas antigas (as que existem desde antes da curadoria por IA).
+ *
+ * Só ESCREVE o campo `tags` — nunca toca no texto, no título, no vínculo de curso
+ * nem apaga nada; e passa por `saveNote`, então cada nota vai para o outbox e sobe
+ * ao D1 pelo mesmo caminho last-write-wins de sempre. Sequencial e com pausa de
+ * ~3,4s entre as chamadas: o proxy aceita `AI_RATE_LIMIT` (default 20) por minuto
+ * por IP, então esse ritmo (~17/min) fica abaixo do teto e o backfill não morre em 429.
+ *
+ * `onProgress({ done, total, title })` alimenta a barra em Configurações.
+ * Devolve `{ total, tagged, skipped, failed, stopped }`.
+ */
+export async function backfillNoteTags({ onProgress, delayMs = 3400, shouldStop } = {}) {
+  const pending = await notesMissingTags()
+  const total = pending.length
+  let tagged = 0, skipped = 0, failed = 0, stopped = false
+
+  for (let i = 0; i < pending.length; i++) {
+    if (shouldStop?.()) { stopped = true; break }
+    const n = pending[i]
+    onProgress?.({ done: i, total, title: n.title })
+    try {
+      // O texto enriquecido descreve melhor o conteúdo; cai no original quando não há.
+      const source = (n.enriched_text || n.original_text || '').slice(0, 6000)
+      const { tags } = await api.tags(source)
+      if (tags?.length) {
+        await saveNote({ id: n.id, tags: JSON.stringify(tags) })
+        tagged++
+      } else skipped++
+    } catch (e) {
+      failed++
+      // 429 = rate limit: parar é melhor que martelar o Worker e falhar o resto.
+      if (String(e?.message || '').startsWith('429')) { stopped = true; break }
+    }
+    if (i < pending.length - 1) await new Promise((r) => setTimeout(r, delayMs))
+  }
+
+  onProgress?.({ done: tagged + skipped + failed, total, title: null })
+  return { total, tagged, skipped, failed, stopped }
+}
+
 export async function deleteNote(id) {
   // Limpa as imagens coladas locais (placeholders no texto + vínculo por note_id).
   const cur = await db.notes.get(id)
   const ids = new Set([...placeholderIds(cur?.original_text), ...placeholderIds(cur?.enriched_text)])
   if (ids.size) await db.note_images.bulkDelete([...ids]).catch(() => {})
   await db.note_images.where('note_id').equals(id).delete().catch(() => {})
+  // Questões/flashcards nascem da nota: sem a nota eles não têm origem nem sentido.
+  await deleteReviewItemsOfNote(id)
   await db.notes.delete(id)
   await enqueue('note', 'upsert', { id, _deleted: true }, id)
   flushOutbox()
@@ -283,10 +406,11 @@ export async function completeSession(id, note_id = null) {
  * Use para "começar do zero" — combine com o reset do D1 (npm run db:reset[:remote]).
  */
 export async function wipeLocalData() {
-  await db.transaction('rw', db.courses, db.goals, db.study_sessions, db.notes, db.achievements, db.outbox, db.gamification, db.note_images, db.tasks, async () => {
+  await db.transaction('rw', db.courses, db.goals, db.study_sessions, db.notes, db.achievements, db.outbox, db.gamification, db.note_images, db.tasks, db.review_items, db.review_logs, async () => {
     await Promise.all([
       db.courses.clear(), db.goals.clear(), db.study_sessions.clear(),
-      db.notes.clear(), db.achievements.clear(), db.outbox.clear(), db.note_images.clear(), db.tasks.clear()
+      db.notes.clear(), db.achievements.clear(), db.outbox.clear(), db.note_images.clear(), db.tasks.clear(),
+      db.review_items.clear(), db.review_logs.clear()
     ])
     await db.gamification.put({ id: 1, xp_total: 0, streak_count: 0, streak_last_day: null, updated_at: nowISO() })
   })
