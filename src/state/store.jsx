@@ -12,6 +12,10 @@ const Ctx = createContext(null)
 export const useApp = () => useContext(Ctx)
 
 export function AppProvider({ children }) {
+  // Qual app do hub esta aberto: 'hub' | 'estudos' | 'lugares'. A escolha e
+  // persistida em settings — reabrir o site no meio da semana deve cair onde a
+  // pessoa estava, nao no menu.
+  const [app, setAppState] = useState('hub')
   const [tab, setTabState] = useState('today')
   const [overlay, setOverlay] = useState(null) // { type: 'course'|'note', id }
   const [theme, setTheme] = useState('auto')
@@ -29,6 +33,8 @@ export function AppProvider({ children }) {
       setTheme(t)
       const nav = await getSetting('nav_layout', 'side')
       setHeaderNavState(nav === 'header')
+      const lastApp = await getSetting('last_app', 'hub')
+      setAppState(lastApp === 'lugares' || lastApp === 'estudos' ? lastApp : 'hub')
       setReady(true)
       pullFromServer() // push pendências + pull (descida) → persistência multi-dispositivo
     })()
@@ -153,7 +159,26 @@ export function AppProvider({ children }) {
 
   const goSession = useCallback(() => setTab('session'), [setTab])
 
+  /**
+   * Troca de app. Fecha qualquer overlay (mesma razao do `setTab`: um detalhe de
+   * nota por cima do app de Lugares seria uma tela que nao responde) e lembra a
+   * escolha para a proxima abertura.
+   */
+  const setApp = useCallback(async (next) => {
+    setOverlay(null)
+    setAppState(next)
+    await setSetting('last_app', next)
+  }, [])
+
+  /** Volta ao hub SEM gravar: o hub e passagem, nao destino — reabrir o site
+   *  deve devolver o app em que se estava trabalhando. */
+  const goHub = useCallback(() => {
+    setOverlay(null)
+    setAppState('hub')
+  }, [])
+
   const value = {
+    app, setApp, goHub,
     tab, setTab, overlay, openCourse, openNote, closeOverlay, goSession,
     theme, changeTheme, headerNav, setHeaderNav,
     toasts, celebrate, notify, dismissToast, needsAuth, ready, db,

@@ -1,0 +1,743 @@
+/* =========================================================================
+   Lugares — estilos do segundo app do hub.
+
+   Nenhum token novo: tudo sai de `tokens.css`. O app nativo já era o Atlas
+   sóbrio (mono nos dois modos, degradê só nos pontos de marca), e o porte não
+   é lugar para reabrir decisões de identidade.
+   ========================================================================= */
+
+.places-stack {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  animation: places-in var(--motion-medium) var(--ease-out);
+}
+@keyframes places-in {
+  from { transform: translateX(14px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .places-stack { animation: none; }
+}
+
+/* ------------------------------------------------------------------ busca */
+
+.places-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+.places-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-text);
+  font-size: 14px;
+}
+.places-search button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-secondary);
+  line-height: 0;
+  padding: 2px;
+}
+
+/* Chips rolam na horizontal e "sangram" até a borda: cortar no padding faria
+   parecer que a lista acaba ali. */
+.places-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 0 var(--space-lg) var(--space-sm);
+  scrollbar-width: none;
+}
+.places-chips::-webkit-scrollbar { display: none; }
+
+.places-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin: 0 var(--space-lg) var(--space-sm);
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  animation: places-fade var(--motion-base) var(--ease-out);
+}
+.places-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+@keyframes places-fade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+.places-sortbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 0 var(--space-lg) var(--space-xs);
+  flex-wrap: wrap;
+}
+.places-sort-pill {
+  padding: 4px 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  cursor: pointer;
+  color: var(--text-tertiary);
+  font-family: var(--font-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.places-sort-pill[data-active='true'] {
+  color: var(--text);
+  font-weight: 700;
+  border-bottom-color: var(--text);
+}
+
+/* ------------------------------------------------------------------ cartões */
+
+.place-row-card {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+.place-row-img {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  display: block;
+}
+
+.place-compact-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+.place-compact-mark {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-muted);
+}
+
+.place-grid-card {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+}
+.place-grid-img {
+  position: relative;
+  aspect-ratio: 4 / 5;
+  background: var(--surface-muted);
+}
+.place-grid-heart {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(13, 13, 15, 0.55);
+  color: #fff;
+}
+
+.place-img-empty {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+  background: var(--card-img-fallback);
+}
+
+/* Faixa de estado sobre a foto. "Quero ir" é um momento de marca (é o desejo);
+   "Fechou" é um fato, e fato não brilha. */
+.place-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 3px 0;
+  text-align: center;
+  background: var(--brand-gradient);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.place-stripe.is-closed { background: rgba(120, 120, 120, 0.92); }
+
+.places-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-sm);
+}
+
+.places-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+}
+@media (min-width: 700px) {
+  .places-gallery { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px; }
+}
+
+/* ------------------------------------------------------------------ ficha */
+
+.place-hero {
+  position: relative;
+  margin: 0 calc(var(--space-lg) * -1);
+  height: clamp(280px, 46vh, 400px);
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.place-hero-strip {
+  display: flex;
+  height: 100%;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.place-hero-strip::-webkit-scrollbar { display: none; }
+.place-hero-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--border-strong);
+}
+/* O véu existe para o título branco ficar legível sobre QUALQUER foto —
+   inclusive uma foto clara de prato. */
+.place-hero-veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(13, 13, 15, 0.35) 0%, rgba(13, 13, 15, 0) 32%, rgba(13, 13, 15, 0.86) 100%);
+}
+.place-hero-bar {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 12px);
+  left: var(--space-lg);
+  right: var(--space-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.place-hero-title {
+  position: absolute;
+  left: var(--space-lg);
+  right: var(--space-lg);
+  bottom: var(--space-lg);
+}
+.place-body { padding-top: var(--space-md); }
+
+.place-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.place-badge.is-brand { background: var(--brand-gradient); }
+.place-badge.is-closed { background: rgba(13, 13, 15, 0.6); backdrop-filter: blur(4px); }
+
+.place-stats {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-elevated);
+  overflow: hidden;
+}
+.place-stats > div {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  padding: var(--space-md) var(--space-xs);
+}
+.place-stats > div + div { border-left: 1px solid var(--border); }
+
+.place-info-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.place-tag {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-family: var(--font-text);
+  font-size: 12px;
+}
+
+.place-list-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.place-cta-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.place-quiet-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 11px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-text);
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------ visitas */
+
+.visit-card {
+  position: relative;
+  padding: var(--space-md);
+  padding-left: calc(var(--space-md) + 10px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.visit-dot {
+  position: absolute;
+  left: 12px;
+  top: 21px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.visit-dot[data-latest] {
+  background: var(--brand-end);
+  box-shadow: 0 0 0 3px var(--brand-glow);
+}
+.visit-action {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text-tertiary);
+  padding: 4px;
+  line-height: 0;
+}
+.visit-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* Celebração ao registrar a visita (§7.1: "momento especial"). */
+.visit-success {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-xl);
+  overflow: hidden;
+}
+.visit-success-bloom {
+  position: absolute;
+  width: 420px;
+  height: 420px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(90, 125, 74, 0.28), rgba(58, 95, 191, 0.18) 45%, transparent 70%);
+  animation: bloom var(--motion-slow) var(--ease-out) both;
+}
+.visit-success-stamp {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brand-gradient);
+  box-shadow: var(--shadow-fab);
+  color: #fff;
+  animation: stamp 420ms var(--ease-bounce) both;
+}
+@keyframes bloom { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes stamp { from { transform: scale(0.4) rotate(-28deg); opacity: 0; } to { transform: scale(1) rotate(0); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .visit-success-bloom, .visit-success-stamp { animation: none; }
+}
+
+/* Palavra em degradê (o "hoje?" do sorteio, o nome do lugar na pergunta). */
+.brand-word {
+  background: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ------------------------------------------------------------------ mapa */
+
+.places-map-wrap { position: relative; flex: 1; min-height: 0; }
+.places-map { position: absolute; inset: 0; background: var(--surface-muted); }
+/* O mapa é um serviço externo com a própria paleta; a moldura é nossa. */
+.places-map .leaflet-container { font-family: var(--font-text); background: var(--surface-muted); }
+.places-map .leaflet-control-attribution {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+.places-map .leaflet-control-attribution a { color: var(--text-secondary); }
+.places-map .leaflet-bar a {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.place-pin-wrap { background: none; border: none; }
+.place-pin { position: relative; display: block; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.28)); }
+.place-pin-glyph {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  height: 15px;
+}
+.place-pin.is-selected { animation: pin-pop 240ms var(--ease-bounce); }
+@keyframes pin-pop { from { transform: scale(0.82); } to { transform: scale(1.12); } }
+.place-pin.is-selected { transform: scale(1.12); }
+
+.place-user-dot {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--brand-end);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 4px var(--brand-glow);
+}
+
+.places-map-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.places-map-legend {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 500;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-card);
+}
+.places-map-panel {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-elevated);
+}
+.places-map-panel.is-card { flex-direction: column; align-items: flex-start; }
+@media (min-width: 900px) {
+  .places-map-panel { left: auto; right: 12px; width: 340px; }
+}
+
+/* ------------------------------------------------------------------ painel */
+
+.places-stat-row { display: flex; gap: var(--space-sm); margin-top: var(--space-lg); }
+
+.places-hero-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 230px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-muted);
+  padding: 0;
+}
+.places-hero-veil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, transparent 35%, rgba(13, 13, 15, 0.9) 100%);
+}
+.places-hero-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-gradient);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.places-hero-foot {
+  position: absolute;
+  left: var(--space-md);
+  right: var(--space-md);
+  bottom: var(--space-md);
+  text-align: left;
+}
+
+.places-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 110px;
+}
+.places-bar-col {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+}
+.places-bar {
+  display: block;
+  width: 100%;
+  max-width: 18px;
+  border-radius: 3px 3px 0 0;
+  background: var(--border-strong);
+}
+.places-bar[data-peak] { background: var(--brand-gradient); }
+.places-bar-labels { display: flex; gap: 4px; margin-top: 6px; }
+.places-bar-labels > span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+.places-bar-labels > span[data-peak] { color: var(--text); }
+
+.places-bar-track {
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.places-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text);
+}
+.places-bar-fill[data-lead] { background: var(--brand-gradient); }
+
+.places-heat-cell {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--surface-muted);
+}
+.places-heat-cell[data-level='1'] { background: color-mix(in srgb, var(--brand-fallback) 32%, var(--surface-muted)); }
+.places-heat-cell[data-level='2'] { background: color-mix(in srgb, var(--brand-fallback) 66%, var(--surface-muted)); }
+.places-heat-cell[data-level='3'] { background: var(--brand-gradient); }
+
+.places-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.places-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand-gradient);
+  transition: width var(--motion-medium) var(--ease-out);
+}
+
+.places-achievement { display: flex; align-items: flex-start; gap: 12px; opacity: 0.55; }
+.places-achievement[data-unlocked] { opacity: 1; }
+.places-achievement-badge {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-tertiary);
+}
+.places-achievement[data-unlocked] .places-achievement-badge {
+  background: var(--brand-gradient);
+  color: #fff;
+}
+
+/* ------------------------------------------------------------------ listas */
+
+.places-menu { padding: 0; }
+.places-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 13px var(--space-md);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.places-menu > button[data-last] { border-bottom: none; }
+
+.places-cat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px var(--space-md);
+  border-bottom: 1px solid var(--border);
+}
+.places-cat-row[data-last] { border-bottom: none; }
+
+.places-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* ------------------------------------------------------------- importação */
+
+.places-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: var(--space-lg);
+  padding: var(--space-xl) var(--space-md);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background var(--motion-fast);
+}
+.places-drop[data-over] {
+  border-color: var(--brand-fallback);
+  background: var(--accent-subtle);
+}
+
+.places-code {
+  margin-top: 8px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.7;
+  overflow-x: auto;
+}
+
+/* ------------------------------------------------------------------ carga */
+
+.places-skeleton-list { display: flex; flex-direction: column; gap: 8px; }
+.places-skeleton {
+  height: 96px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-muted);
+  animation: places-pulse 1.4s ease-in-out infinite;
+}
+@keyframes places-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+
+/* Entrada do resultado do sorteio: confirma que ALGO mudou quando se sorteia
+   duas vezes seguidas e o cartão está no mesmo lugar da tela. */
+.places-draw { animation: places-fade var(--motion-medium) var(--ease-out); }

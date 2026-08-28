@@ -11,7 +11,7 @@ import { db } from '../db/db.js'
  * topo com a marca, os itens de navegação (horizontais) e o status de conexão.
  * Só aparece no desktop (CSS .top-bar). No telefone a navegação continua na TabBar.
  */
-export default function TopBar({ active, onChange }) {
+export default function TopBar({ active, onChange, tabs = NAV_TABS, switcher }) {
   const { syncNow, syncing } = useApp()
   const pending = useLiveQuery(() => db.outbox.count(), [], 0)
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true)
@@ -25,9 +25,10 @@ export default function TopBar({ active, onChange }) {
   return (
     <header className="top-bar">
       <Logo size={20} onSync={syncNow} syncing={syncing} />
+      {switcher}
 
       <nav className="top-bar-nav">
-        {NAV_TABS.map((t) => {
+        {tabs.map((t) => {
           const isActive = active === t.key
           return (
             <PressableScale

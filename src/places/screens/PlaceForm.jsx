@@ -1,0 +1,325 @@
+import { useEffect, useMemo, useState } from 'react'
+import { ScrollArea, PressableScale, MetaLabel, Field, inputStyle } from '../../components/primitives.jsx'
+import { usePlaces, useAllTags } from '../state.jsx'
+import { PlacesHeader, StarRating, TagInput, PhotoPicker, CategoryMark } from '../components/bits.jsx'
+import Icon from '../components/Icon.jsx'
+import { categoryInfo } from '../lib/categories.js'
+import { savePlace, deletePhotoRow, setCoverPhoto } from '../db/places-repo.js'
+import { addPhotos, addPhotoFromUrl } from '../lib/photos.js'
+import { api } from '../../api/client.js'
+
+/**
+ * Cadastro e edição de lugar — as duas telas do app nativo (`add-place` e
+ * `edit-place`) viraram uma. Elas eram 918 linhas com os mesmos onze campos e
+ * duas diferenças: pré-preenchimento e gestão de fotos já salvas. Manter duas
+ * cópias era como o "cover" acabou funcionando diferente em cada uma.
+ */
+export default function PlaceForm({ id, prefill }) {
+  const { places, catMap, isDark, back, push, notify, userLocation, requestLocation } = usePlaces()
+  const editing = places.find((p) => p.id === id)
+  const allTags = useAllTags(places)
+
+  const [name, setName] = useState('')
+  const [category, setCategory] = useState('restaurant')
+  const [address, setAddress] = useState('')
+  const [notes, setNotes] = useState('')
+  const [tags, setTags] = useState([])
+  const [rating, setRating] = useState(0)
+  const [status, setStatus] = useState('visited')
+  const [coords, setCoords] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [geocoding, setGeocoding] = useState(false)
+  // Fotos de um lugar AINDA NÃO SALVO precisam de um id de lugar para existir;
+  // é gerado aqui e reaproveitado no save, para as fotos não ficarem órfãs.
+  const [draftId] = useState(() => id || crypto.randomUUID())
+  const targetId = id || draftId
+
+  const photos = useMemo(
+    () => (places.find((p) => p.id === targetId)?.photos || []).filter((ph) => !ph.visit_id),
+    [places, targetId]
+  )
+  const coverId = editing?.cover_photo_id || photos[0]?.id || null
+
+  useEffect(() => {
+    if (editing) {
+      setName(editing.name)
+      setCategory(editing.category)
+      setAddress(editing.address || '')
+      setNotes(editing.notes || '')
+      setTags(editing.tags || [])
+      setRating(editing.rating || 0)
+      setStatus(editing.status)
+      setCoords(editing.lat != null ? { latitude: editing.lat, longitude: editing.lng } : null)
+    } else if (prefill) {
+      // Veio da busca do Google: nome, endereço e coordenadas já vêm prontos.
+      setName(prefill.name || '')
+      setAddress(prefill.address || '')
+      if (prefill.lat != null) setCoords({ latitude: prefill.lat, longitude: prefill.lng })
+      // As fotos do Google entram COPIADAS para o acervo (via proxy do Worker),
+      // não como link: linkar deixaria a foto dependente de uma chave de API que
+      // pode ser rotacionada, e de um serviço de terceiros para sempre.
+      if (prefill.photoNames?.length) importGooglePhotos(prefill.photoNames)
+    }
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const importGooglePhotos = async (names) => {
+    setPhotoBusy(true)
+    try {
+      // Só as três primeiras: são fotos de terceiros, servem de referência
+      // visual, e baixar dez de cada lugar encheria o acervo de foto que não é
+      // sua e que você nunca escolheu.
+      for (const name of names.slice(0, 3)) {
+        await addPhotoFromUrl(targetId, `/api/places/google-photo?name=${encodeURIComponent(name)}`)
+      }
+    } catch {
+      notify('Não consegui trazer as fotos do Google — o resto foi preenchido.')
+    } finally {
+      setPhotoBusy(false)
+    }
+  }
+
+  const categoryIds = Object.keys(catMap)
+
+  const handleAddPhotos = async (files) => {
+    setPhotoBusy(true)
+    try {
+      await addPhotos(targetId, null, files)
+    } catch {
+      notify('Não consegui processar essas fotos.')
+    } finally {
+      setPhotoBusy(false)
+    }
+  }
+
+  const geocodeNow = async () => {
+    if (!address.trim()) return
+    setGeocoding(true)
+    try {
+      const r = await api.geocode(address)
+      if (r?.lat != null) {
+        setCoords({ latitude: r.lat, longitude: r.lng })
+        notify('Endereço localizado no mapa.')
+      } else {
+        notify('Não encontrei esse endereço. Dá para marcar pela localização atual.')
+      }
+    } catch (e) {
+      notify(e?.detail || 'Busca de endereço indisponível agora.')
+    } finally {
+      setGeocoding(false)
+    }
+  }
+
+  const handleSave = async () => {
+    if (!name.trim()) { notify('O nome é obrigatório.'); return }
+    setSaving(true)
+    try {
+      let finalCoords = coords
+      // Sem coordenada mas com endereço: tenta geocodificar ao salvar, em
+      // silêncio. É o que enche o mapa sem exigir um passo a mais de ninguém.
+      if (!finalCoords && address.trim()) {
+        try {
+          const r = await api.geocode(address)
+          if (r?.lat != null) finalCoords = { latitude: r.lat, longitude: r.lng }
+        } catch { /* sem servidor: salva sem coordenada, o mapa ignora */ }
+      }
+      await savePlace({
+        id: targetId,
+        name, category, address, notes, tags,
+        rating: status === 'wishlist' ? 0 : rating,
+        status,
+        lat: finalCoords?.latitude ?? null,
+        lng: finalCoords?.longitude ?? null,
+        cover_photo_id: coverId
+      })
+      notify(id ? 'Lugar atualizado.' : status === 'wishlist' ? 'Adicionado à sua lista de "quero ir".' : 'Lugar salvo.')
+      back()
+    } catch {
+      notify('Erro ao salvar.')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <PlacesHeader title={id ? 'Editar' : 'Novo lugar'} meta={id ? 'Alterar dados' : 'Plante um pin'} onBack={back} />
+      <ScrollArea>
+        {!id && (
+          <PressableScale onClick={() => push('google-search')} className="card place-cta-row">
+            <span className="place-info-icon"><Icon name="search" size={15} /></span>
+            <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+              <span className="t-cardTitle" style={{ display: 'block', fontSize: 14 }}>Buscar no Google Maps</span>
+              <MetaLabel>Preenche nome, endereço e coordenadas</MetaLabel>
+            </span>
+            <Icon name="chevron" size={12} />
+          </PressableScale>
+        )}
+
+        <div style={{ marginTop: 'var(--space-lg)' }}>
+          <MetaLabel>Status</MetaLabel>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            {[
+              { v: 'visited', l: 'Já fui', icon: 'check' },
+              { v: 'wishlist', l: 'Quero ir', icon: 'flag' }
+            ].map((opt) => {
+              const active = status === opt.v
+              return (
+                <PressableScale
+                  key={opt.v}
+                  onClick={() => setStatus(opt.v)}
+                  aria-pressed={active}
+                  style={{
+                    flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7,
+                    padding: '12px 10px', borderRadius: 'var(--radius-md)',
+                    border: active ? '1px solid transparent' : '1px solid var(--border)',
+                    background: active ? 'var(--brand-gradient)' : 'var(--surface)',
+                    color: active ? '#fff' : 'var(--text)',
+                    fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: 14
+                  }}
+                >
+                  <Icon name={opt.icon} size={13} /> {opt.l}
+                </PressableScale>
+              )
+            })}
+          </div>
+        </div>
+
+        <div style={{ marginTop: 'var(--space-lg)' }}>
+          <MetaLabel>Fotos</MetaLabel>
+          <div style={{ marginTop: 8 }}>
+            <PhotoPicker
+              photos={photos}
+              coverId={coverId}
+              busy={photoBusy}
+              onAdd={handleAddPhotos}
+              onRemove={(p) => deletePhotoRow(p)}
+              onSetCover={(pid) => setCoverPhoto(targetId, pid)}
+            />
+          </div>
+        </div>
+
+        <Field label="Nome *" style={{ marginTop: 'var(--space-lg)' }}>
+          <input
+            style={inputStyle}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Ex.: Padaria do João"
+            autoFocus={!id}
+          />
+        </Field>
+
+        <div style={{ marginTop: 'var(--space-lg)' }}>
+          <MetaLabel>Categoria</MetaLabel>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+            {categoryIds.map((catId) => {
+              const info = categoryInfo(catMap, catId)
+              const active = category === catId
+              return (
+                <PressableScale
+                  key={catId}
+                  onClick={() => setCategory(catId)}
+                  aria-pressed={active}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                    padding: '8px 11px', borderRadius: 'var(--radius-sm)',
+                    border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                    background: active ? 'var(--accent)' : 'transparent',
+                    color: active ? 'var(--accent-text)' : 'var(--text)',
+                    fontSize: 13, fontFamily: 'var(--font-text)', fontWeight: 500
+                  }}
+                >
+                  <CategoryMark info={info} size={12} isDark={isDark} />
+                  {info.label}
+                </PressableScale>
+              )
+            })}
+          </div>
+        </div>
+
+        <Field label="Endereço" style={{ marginTop: 'var(--space-lg)' }}>
+          <input
+            style={inputStyle}
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="Rua, número, bairro…"
+          />
+        </Field>
+
+        <div style={{ marginTop: 'var(--space-lg)' }}>
+          <MetaLabel>Localização</MetaLabel>
+          {coords ? (
+            <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
+              <Icon name="check" size={15} />
+              <span className="t-bodyEmphasis" style={{ flex: 1, fontSize: 13 }}>
+                Marcada · {coords.latitude.toFixed(4)}, {coords.longitude.toFixed(4)}
+              </span>
+              <button
+                type="button" onClick={() => setCoords(null)} aria-label="Remover localização"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', lineHeight: 0 }}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+              <PressableScale
+                onClick={async () => {
+                  const pos = userLocation || await requestLocation()
+                  if (pos) setCoords(pos)
+                }}
+                className="btn btn-ghost btn-block"
+              >
+                <Icon name="crosshair" size={15} /> Usar minha localização
+              </PressableScale>
+              {address.trim() && (
+                <PressableScale onClick={geocodeNow} disabled={geocoding} className="btn btn-ghost btn-block">
+                  <Icon name="search" size={14} /> {geocoding ? 'Procurando…' : 'Buscar pelo endereço'}
+                </PressableScale>
+              )}
+              <MetaLabel>Sem coordenada, o lugar não aparece no mapa — mas é buscado ao salvar</MetaLabel>
+            </div>
+          )}
+        </div>
+
+        {status === 'visited' && (
+          <div style={{ marginTop: 'var(--space-lg)' }}>
+            <MetaLabel>Nota</MetaLabel>
+            <div style={{ marginTop: 8 }}>
+              <StarRating value={rating} onChange={setRating} size={28} showHalf={false} />
+            </div>
+            {editing?.visits?.length > 0 && (
+              <div style={{ marginTop: 6 }}>
+                <MetaLabel>A nota vem da média das visitas — editar aqui será sobrescrito na próxima</MetaLabel>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div style={{ marginTop: 'var(--space-lg)' }}>
+          <MetaLabel>Tags</MetaLabel>
+          <div style={{ marginTop: 8 }}>
+            <TagInput value={tags} onChange={setTags} suggestions={allTags} />
+          </div>
+        </div>
+
+        <Field label="Notas" style={{ marginTop: 'var(--space-lg)' }}>
+          <textarea
+            style={{ ...inputStyle, minHeight: 96, resize: 'vertical', fontFamily: 'var(--font-text)' }}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="O que pedir, qual mesa, o que lembrar…"
+          />
+        </Field>
+
+        <PressableScale
+          onClick={handleSave}
+          disabled={saving}
+          className="btn btn-grad btn-block"
+          style={{ marginTop: 'var(--space-xl)', padding: '15px 20px' }}
+        >
+          <Icon name="check" size={16} /> {saving ? 'Salvando…' : id ? 'Salvar alterações' : 'Salvar lugar'}
+        </PressableScale>
+      </ScrollArea>
+    </div>
+  )
+}

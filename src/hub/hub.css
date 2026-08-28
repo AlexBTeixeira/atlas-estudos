@@ -1,0 +1,235 @@
+/* =========================================================================
+   Hub + troca de app.
+   Mesma paleta e mesma tipografia do resto (tokens.css). O hub é a única tela
+   do sistema sem navegação: ele É a navegação.
+   ========================================================================= */
+
+.hub {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bg);
+  padding:
+    calc(env(safe-area-inset-top) + var(--space-lg))
+    var(--space-lg)
+    calc(env(safe-area-inset-bottom) + var(--space-lg));
+}
+
+.hub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+}
+
+.hub-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: var(--space-xl) 0;
+}
+
+.hub-hero {
+  margin: 0 0 var(--space-xl);
+  font-size: clamp(38px, 11vw, 60px);
+  line-height: 0.95;
+}
+.hub-hero-sub {
+  display: block;
+  color: var(--text-tertiary);
+  font-size: 0.42em;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  margin-top: 0.28em;
+}
+
+.hub-grid {
+  display: grid;
+  gap: var(--space-md);
+  grid-template-columns: 1fr;
+}
+@media (min-width: 780px) {
+  .hub-grid { grid-template-columns: 1fr 1fr; }
+}
+
+/* O cartão é o app inteiro: marca, nome, o que ele faz e o que espera por você. */
+.hub-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas:
+    'mark body go'
+    'stats stats stats';
+  align-items: start;
+  gap: var(--space-md);
+  width: 100%;
+  text-align: left;
+  padding: var(--space-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--motion-base), box-shadow var(--motion-base), transform var(--motion-fast);
+}
+@media (hover: hover) {
+  .hub-card:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-elevated);
+  }
+}
+
+.hub-card-mark {
+  grid-area: mark;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.hub-card-body { grid-area: body; min-width: 0; }
+.hub-card-go { grid-area: go; color: var(--text-tertiary); padding-top: 12px; }
+
+.hub-card-stats {
+  grid-area: stats;
+  display: flex;
+  gap: var(--space-lg);
+  margin-top: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.hub-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hub-stat-value { font-size: 26px; line-height: 1; }
+/* O degradê marca só o número que EXIGE alguma coisa hoje (revisão vencida,
+   prazo, saída registrada). Se todos brilhassem, nenhum chamaria. */
+.hub-stat[data-live] .hub-stat-value {
+  background: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hub-note {
+  max-width: 60ch;
+  margin: var(--space-xl) 0 0;
+  font-size: 14px;
+}
+
+.hub-foot { text-align: center; padding-top: var(--space-lg); }
+
+/* ------------------------------------------------------------------ switcher */
+
+.app-switcher { position: relative; }
+
+.app-switcher-rail {
+  padding: var(--space-sm) var(--space-md) 0;
+}
+
+.app-switcher-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  padding: 9px var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  color: var(--text);
+  text-align: left;
+}
+.app-switcher-bar .app-switcher-trigger {
+  width: auto;
+  margin-left: var(--space-md);
+  padding: 7px 10px;
+}
+
+.app-switcher-mark {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--text);
+}
+
+.app-switcher-caret {
+  color: var(--text-tertiary);
+  transition: transform var(--motion-base) var(--ease-out);
+  line-height: 0;
+}
+.app-switcher-caret[data-open] { transform: rotate(90deg); }
+
+.app-switcher-menu {
+  position: absolute;
+  z-index: 40;
+  left: var(--space-md);
+  right: var(--space-md);
+  top: calc(100% + 6px);
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-elevated);
+  animation: switcher-in var(--motion-fast) var(--ease-out);
+}
+.app-switcher-bar .app-switcher-menu { left: var(--space-md); right: auto; min-width: 260px; }
+
+.app-switcher-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  padding: 9px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+}
+.app-switcher-menu button[data-active] { background: var(--accent-subtle); }
+@media (hover: hover) {
+  .app-switcher-menu button:hover { background: var(--accent-subtle); }
+}
+.app-switcher-menu .divider { margin: 4px 0; }
+
+@keyframes switcher-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------------------------------------------------------- barra do celular */
+
+/* Faixa fina de volta ao hub. Só no telefone: no desktop a troca mora na
+   trilha lateral, e duas entradas para a mesma coisa é ruído. */
+.app-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: calc(env(safe-area-inset-top) + 6px) var(--space-lg) 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+.app-bar-back {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+}
+.app-bar-title { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.app-bar-mark { color: var(--text-tertiary); line-height: 0; }
+
+@media (min-width: 900px) {
+  .app-bar { display: none; }
+}

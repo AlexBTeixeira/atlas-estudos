@@ -8,7 +8,7 @@ import { useApp } from '../state/store.jsx'
  * lista de navegação (ROLÁVEL — não corta quando há muitos itens / telas baixas) e
  * rodapé (fixo). Mantém o item ativo com a barra de degradê vertical (ESPEC §7.1).
  */
-export default function SideRail({ active, onChange }) {
+export default function SideRail({ active, onChange, tabs = NAV_TABS, switcher, footer }) {
   const { syncNow, syncing } = useApp()
   return (
     <nav
@@ -31,6 +31,10 @@ export default function SideRail({ active, onChange }) {
         <Logo size={24} onSync={syncNow} syncing={syncing} />
       </div>
 
+      {/* Troca de app. Fica logo abaixo da marca porque e a pergunta anterior a
+          "qual tela": no hub, escolher o app vem antes de escolher a secao. */}
+      {switcher}
+
       {/* Lista de navegação — rola sozinha se não couber (corrige o corte) */}
       <div
         style={{
@@ -39,7 +43,7 @@ export default function SideRail({ active, onChange }) {
           padding: 'var(--space-md) var(--space-md) var(--space-sm)'
         }}
       >
-        {NAV_TABS.map((t) => {
+        {tabs.map((t) => {
           const isActive = active === t.key
           return (
             <PressableScale
@@ -73,7 +77,7 @@ export default function SideRail({ active, onChange }) {
 
       {/* Rodapé (faixa fixa) */}
       <div style={{ padding: 'var(--space-sm) var(--space-md) var(--space-lg)', borderTop: '1px solid var(--border)', flexShrink: 0 }}>
-        <span className="t-microLabel uppercase tter">Atlas Estudos · local-first</span>
+        <span className="t-microLabel uppercase tter">{footer || 'Atlas Estudos · local-first'}</span>
       </div>
     </nav>
   )

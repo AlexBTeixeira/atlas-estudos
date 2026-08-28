@@ -1,8 +1,11 @@
+import { lazy, Suspense } from 'react'
 import { useApp } from './state/store.jsx'
-import TabBar from './components/TabBar.jsx'
+import TabBar, { NAV_TABS } from './components/TabBar.jsx'
 import SideRail from './components/SideRail.jsx'
 import TopBar from './components/TopBar.jsx'
 import ToastHost from './components/Toasts.jsx'
+import Hub from './hub/Hub.jsx'
+import { AppSwitcher, AppSwitcherBar } from './hub/AppSwitcher.jsx'
 import Dashboard from './screens/Dashboard.jsx'
 import Courses from './screens/Courses.jsx'
 import CourseDetail from './screens/CourseDetail.jsx'
@@ -13,6 +16,20 @@ import Graph from './screens/Graph.jsx'
 import Review from './screens/Review.jsx'
 import NoteDetail from './screens/NoteDetail.jsx'
 import Settings from './screens/Settings.jsx'
+
+/**
+ * Atlas — hub pessoal com dois apps.
+ *
+ * `App` só decide QUAL app está aberto. Cada um monta a própria casca (trilha
+ * lateral, abas, telas), porque as navegações são diferentes de verdade: sete
+ * seções em Estudos, quatro em Lugares. O que eles compartilham — identidade,
+ * banco, sincronização, toasts — é o que já estava embaixo.
+ *
+ * Lugares entra por `lazy`: quem abre o Atlas para estudar não deve baixar o
+ * Leaflet e o mapa. Isso é a razão prática de o hub existir como arquitetura, e
+ * não só como uma tela de menu.
+ */
+const PlacesApp = lazy(() => import('./places/PlacesApp.jsx'))
 
 const SCREENS = {
   today: Dashboard,
@@ -29,26 +46,59 @@ const SCREENS = {
 const NAV_ALIAS = { graph: 'notes' }
 
 export default function App() {
-  const { tab, setTab, overlay, closeOverlay, toasts, dismissToast, needsAuth, ready, headerNav } = useApp()
+  const { app, toasts, dismissToast, ready } = useApp()
+
+  // Espera o bootstrap antes de escolher a tela: sem isso o hub pisca por um
+  // quadro antes de o app salvo em settings ser lido.
+  if (!ready) return <div className="app-shell" />
+
+  return (
+    <>
+      {app === 'hub' ? (
+        <Hub />
+      ) : app === 'lugares' ? (
+        <Suspense fallback={<AppLoading />}>
+          <PlacesApp />
+        </Suspense>
+      ) : (
+        <EstudosApp />
+      )}
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+    </>
+  )
+}
+
+/** Atlas Estudos — a casca original, agora um dos apps do hub. */
+function EstudosApp() {
+  const { tab, setTab, overlay, closeOverlay, needsAuth, headerNav } = useApp()
   const Active = SCREENS[tab] || Dashboard
   const navTab = NAV_ALIAS[tab] || tab
 
   return (
     <div className={`app-shell ${headerNav ? 'nav-header' : 'nav-side'}`}>
-      {/* Desktop: ou trilha lateral (padrão) ou navegação em header (toggle em Configurações). */}
-      {headerNav ? <TopBar active={navTab} onChange={setTab} /> : <SideRail active={navTab} onChange={setTab} />}
+      {headerNav
+        ? <TopBar active={navTab} onChange={setTab} switcher={<AppSwitcher variant="bar" />} />
+        : <SideRail active={navTab} onChange={setTab} switcher={<AppSwitcher />} footer="Atlas Estudos · local-first" />}
 
       <main className="app-main">
+        <AppSwitcherBar />
         {needsAuth && tab !== 'more' && <AuthBanner onResolve={() => setTab('more')} />}
-        {ready && <Active />}
+        <Active />
 
         {overlay?.type === 'course' && <CourseDetail id={overlay.id} onClose={closeOverlay} />}
         {overlay?.type === 'note' && <NoteDetail id={overlay.id} onClose={closeOverlay} />}
       </main>
 
-      <TabBar active={navTab} onChange={setTab} />
+      <TabBar active={navTab} onChange={setTab} tabs={NAV_TABS} />
+    </div>
+  )
+}
 
-      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+/** Enquanto o bundle de Lugares baixa (só a primeira vez; depois vem do cache). */
+function AppLoading() {
+  return (
+    <div className="app-shell" style={{ display: 'grid', placeItems: 'center' }}>
+      <span className="t-meta uppercase tter">Abrindo Lugares…</span>
     </div>
   )
 }

@@ -5,6 +5,7 @@
  */
 import { enrichText, generateTags, generateTitle, summarizeWeek, providerKeyMissing, generateReviewItems } from './ai'
 import * as notion from './notion'
+import * as places from './places'
 
 interface Env {
   DB: D1Database
@@ -19,6 +20,9 @@ interface Env {
   APP_ACCESS_TOKEN?: string // se definido, exige Bearer/cookie em todo /api (Worker Secret)
   APP_ORIGIN?: string       // origem permitida em CORS (produção); vazio = reflete (dev)
   AI_RATE_LIMIT?: string    // máx. de enriquecimentos por minuto por IP (default 20)
+  // ---- Lugares (segundo app do hub) ----
+  PHOTOS?: R2Bucket         // bucket das fotos dos lugares (bytes; o D1 guarda só o metadado)
+  GOOGLE_MAPS_API_KEY?: string // Worker Secret — busca de lugares no Google Places
 }
 
 const json = (data: unknown, status = 200) =>
@@ -193,6 +197,30 @@ export default {
 
 async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
     const path = url.pathname.replace(/^\/api/, '')
+
+    // Upload de foto: o corpo são BYTES, não JSON. Tem de ser tratado antes do
+    // parse abaixo — `req.json()` consumiria o stream e a imagem chegaria vazia.
+    const photoPut = path.match(/^\/places\/photos\/([\w-]+)$/)
+    if (photoPut && req.method === 'PUT') {
+      try {
+        const buf = await req.arrayBuffer()
+        return json(await places.putPhoto(env, {
+          id: photoPut[1],
+          placeId: url.searchParams.get('place_id') || '',
+          visitId: url.searchParams.get('visit_id') || null,
+          contentType: req.headers.get('Content-Type') || 'image/jpeg',
+          body: buf,
+          size: buf.byteLength
+        }))
+      } catch (e: any) {
+        if (e?.userMessage) return err(e.userMessage, e.status || 400)
+        const ue = dbUserError(e)
+        if (ue) return err(ue.message, ue.status)
+        console.error('photo upload:', e?.stack || e?.message || e)
+        return err('Não foi possível guardar a foto.', 500)
+      }
+    }
+
     const body = req.method !== 'GET' ? await req.json().catch(() => ({})) : {}
 
     try {
@@ -376,6 +404,78 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         return json({ ok: true, count: logs.length })
       }
 
+      // ---------------- Lugares (MyPlaces) ----------------
+      // Pacote unico: sao seis tabelas pequenas e o custo real de sincronizar e
+      // o numero de idas ao servidor, nao o volume. Seis GETs para desenhar a
+      // primeira tela seria seis vezes a latencia por nada.
+      if (path === '/places/bundle' && req.method === 'GET') {
+        const [pl, vs, ph, ls, cs, ac] = await Promise.all([
+          env.DB.prepare('SELECT * FROM places ORDER BY updated_at DESC').all(),
+          env.DB.prepare('SELECT * FROM place_visits ORDER BY date DESC').all(),
+          env.DB.prepare('SELECT * FROM place_photos ORDER BY created_at').all(),
+          env.DB.prepare('SELECT * FROM place_lists ORDER BY created_at').all(),
+          env.DB.prepare('SELECT * FROM place_categories ORDER BY created_at').all(),
+          env.DB.prepare('SELECT * FROM place_achievements').all()
+        ])
+        return json({
+          places: pl.results, visits: vs.results, photos: ph.results,
+          lists: ls.results, categories: cs.results, achievements: ac.results
+        })
+      }
+
+      if (path === '/places' && req.method === 'POST') return json(await upsertPlace(env, body as any))
+      if (path === '/places/visits' && req.method === 'POST') return json(await upsertPlaceVisit(env, body as any))
+      if (path === '/places/lists' && req.method === 'POST') return json(await upsertPlaceList(env, body as any))
+      if (path === '/places/categories' && req.method === 'POST') return json(await upsertPlaceCategory(env, body as any))
+      if (path === '/places/achievements' && req.method === 'POST') {
+        const a = body as any
+        // Append-only por slug: reenviar o outbox nao pode "redesbloquear" nada.
+        await env.DB.prepare('INSERT OR IGNORE INTO place_achievements (id, unlocked_at) VALUES (?,?)')
+          .bind(a.id, a.unlocked_at || nowISO()).run()
+        return json({ ok: true })
+      }
+
+      // Metadado da foto pelo outbox. Serve so para EXCLUIR: a criacao acontece
+      // no PUT com os bytes, que ja grava a linha - mandar o metadado antes
+      // criaria uma referencia para um objeto que ainda nao existe no R2.
+      if (path === '/places/photos/meta' && req.method === 'POST') {
+        const f = body as any
+        if (f?._deleted) return json(await places.deletePhoto(env, f.id))
+        return json({ ok: true, ignored: true })
+      }
+
+      const photoGet = path.match(/^\/places\/photos\/([\w-]+)$/)
+      if (photoGet && req.method === 'GET') return places.getPhoto(env, photoGet[1])
+      if (photoGet && req.method === 'DELETE') return json(await places.deletePhoto(env, photoGet[1]))
+
+      if (path === '/places/geocode' && req.method === 'GET') {
+        const q = url.searchParams.get('q') || ''
+        if (!q.trim()) return err('Informe um endereco.', 400)
+        return json(await places.geocode(env, q))
+      }
+
+      if (path === '/places/google-search' && req.method === 'GET') {
+        const q = url.searchParams.get('q') || ''
+        if (!q.trim()) return json([])
+        // Bucket proprio: a busca do Google custa dinheiro por chamada e nao pode
+        // dividir cota com o enriquecimento de notas.
+        const ip = req.headers.get('CF-Connecting-IP') || 'anon'
+        const limit = parseInt(env.AI_RATE_LIMIT || '20', 10)
+        if (!(await withinRateLimit(env, `gplaces:${ip}`, limit))) {
+          return err('Muitas buscas seguidas. Espere um minuto.', 429)
+        }
+        const nearRaw = url.searchParams.get('near')
+        const near = nearRaw
+          ? { lat: Number(nearRaw.split(',')[0]), lng: Number(nearRaw.split(',')[1]) }
+          : undefined
+        return json(await places.googleSearch(env, q, near && isFinite(near.lat) ? near : undefined))
+      }
+
+      if (path === '/places/google-photo' && req.method === 'GET') {
+        const name = url.searchParams.get('name') || ''
+        return places.googlePhoto(env, name)
+      }
+
       // ---------------- Metas ----------------
       if (path === '/goals' && req.method === 'GET') {
         const { results } = await env.DB.prepare('SELECT * FROM goals WHERE active=1').all()
@@ -441,6 +541,11 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
       return err('Not found', 404)
     } catch (e: any) {
       console.error('Route error:', e?.stack || e?.message || e)
+      // Erro que o proprio modulo marcou como acionavel (chave ausente, API do
+      // Google desabilitada, cota estourada). Mesma excecao deliberada do
+      // dbUserError: esconder isso deixaria a pessoa sem a unica informacao que
+      // resolve. O detalhe do provedor continua indo so para o log.
+      if (e?.userMessage) return err(e.userMessage, e.status || 400)
       const ue = dbUserError(e)
       if (ue) return err(ue.message, ue.status)
       return err('Erro interno. Tente novamente.', 500)
@@ -529,6 +634,100 @@ async function upsertReviewItem(env: Env, r: any) {
     r.state || 'new', r.suspended ?? 0, r.created_at || nowISO(), r.updated_at || nowISO()
   ).run()
   return r
+}
+
+// ---------------------------------------------------------------- Lugares
+// Todos seguem o mesmo last-write-wins do resto (WHERE excluded.updated_at >= ...)
+// e aceitam o tombstone { id, _deleted: true } como exclusao - o mesmo contrato
+// que o outbox do cliente ja usa para notas e tarefas.
+
+async function upsertPlace(env: Env, p: any) {
+  if (p?._deleted) {
+    // As fotos precisam sair do R2 a mao: a FK do D1 derruba o metadado, mas o
+    // objeto no bucket nao tem FK nenhuma e ficaria orfao ocupando espaco.
+    const { results } = await env.DB.prepare('SELECT id FROM place_photos WHERE place_id = ?').bind(p.id).all<any>()
+    for (const row of results || []) await places.deletePhoto(env, row.id)
+    await env.DB.prepare('DELETE FROM places WHERE id=?').bind(p.id).run()
+    return { ok: true }
+  }
+  await env.DB.prepare(
+    `INSERT INTO places (id,name,category,address,lat,lng,notes,rating,tags,is_favorite,status,
+       cover_photo_id,is_permanently_closed,closed_at,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category,
+       address=excluded.address, lat=excluded.lat, lng=excluded.lng, notes=excluded.notes,
+       rating=excluded.rating, tags=excluded.tags, is_favorite=excluded.is_favorite,
+       status=excluded.status, cover_photo_id=excluded.cover_photo_id,
+       is_permanently_closed=excluded.is_permanently_closed, closed_at=excluded.closed_at,
+       updated_at=excluded.updated_at
+     WHERE excluded.updated_at >= places.updated_at`
+  ).bind(
+    p.id || crypto.randomUUID(), p.name || 'Sem nome', p.category || 'other', p.address || '',
+    p.lat ?? null, p.lng ?? null, p.notes || '', p.rating ?? 0,
+    typeof p.tags === 'string' ? p.tags : JSON.stringify(p.tags || []),
+    p.is_favorite ? 1 : 0, p.status || 'visited', p.cover_photo_id || null,
+    p.is_permanently_closed ? 1 : 0, p.closed_at || null,
+    p.created_at || nowISO(), p.updated_at || nowISO()
+  ).run()
+  return p
+}
+
+async function upsertPlaceVisit(env: Env, v: any) {
+  if (v?._deleted) {
+    await env.DB.prepare('DELETE FROM place_visits WHERE id=?').bind(v.id).run()
+    return { ok: true }
+  }
+  await env.DB.prepare(
+    `INSERT INTO place_visits (id,place_id,date,rating,comment,companion,poa_em_dobro,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET place_id=excluded.place_id, date=excluded.date,
+       rating=excluded.rating, comment=excluded.comment, companion=excluded.companion,
+       poa_em_dobro=excluded.poa_em_dobro, updated_at=excluded.updated_at
+     WHERE excluded.updated_at >= place_visits.updated_at`
+  ).bind(
+    v.id || crypto.randomUUID(), v.place_id, v.date || nowISO(), v.rating ?? 0,
+    v.comment || '', v.companion || null, v.poa_em_dobro ? 1 : 0,
+    v.created_at || nowISO(), v.updated_at || nowISO()
+  ).run()
+  return v
+}
+
+async function upsertPlaceList(env: Env, l: any) {
+  if (l?._deleted) {
+    await env.DB.prepare('DELETE FROM place_lists WHERE id=?').bind(l.id).run()
+    return { ok: true }
+  }
+  await env.DB.prepare(
+    `INSERT INTO place_lists (id,name,description,emoji,place_ids,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description,
+       emoji=excluded.emoji, place_ids=excluded.place_ids, updated_at=excluded.updated_at
+     WHERE excluded.updated_at >= place_lists.updated_at`
+  ).bind(
+    l.id || crypto.randomUUID(), l.name || 'Sem nome', l.description || '', l.emoji || '\u2b50',
+    typeof l.place_ids === 'string' ? l.place_ids : JSON.stringify(l.place_ids || []),
+    l.created_at || nowISO(), l.updated_at || nowISO()
+  ).run()
+  return l
+}
+
+async function upsertPlaceCategory(env: Env, c: any) {
+  if (c?._deleted) {
+    await env.DB.prepare('DELETE FROM place_categories WHERE id=?').bind(c.id).run()
+    return { ok: true }
+  }
+  await env.DB.prepare(
+    `INSERT INTO place_categories (id,name,icon,color_light,color_dark,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET name=excluded.name, icon=excluded.icon,
+       color_light=excluded.color_light, color_dark=excluded.color_dark, updated_at=excluded.updated_at
+     WHERE excluded.updated_at >= place_categories.updated_at`
+  ).bind(
+    c.id || crypto.randomUUID(), c.name || 'Sem nome', c.icon || 'star',
+    c.color_light || '#0d0d0f', c.color_dark || '#f5f5f4',
+    c.created_at || nowISO(), c.updated_at || nowISO()
+  ).run()
+  return c
 }
 
 /** Log de resposta é append-only: reenvio do outbox não pode duplicar a linha. */

@@ -110,6 +110,53 @@ export const api = {
       req('/notion/preview-json', { method: 'POST', body: { enriched_text, page_title, parent_id } })
   },
 
+  // ---- Lugares (MyPlaces) ----
+  // Um pacote só, e não seis chamadas: as tabelas são pequenas (centenas de
+  // linhas) e o custo aqui é o número de idas ao servidor, não o tamanho.
+  getPlacesBundle: () => req('/places/bundle'),
+
+  // Geocodificação pelo Worker (Nominatim/OSM). Vai pelo servidor porque a
+  // política de uso do Nominatim exige um User-Agent identificável, que o
+  // navegador não deixa definir — e porque assim o resultado fica cacheado no
+  // D1 para todos os dispositivos, não só para este navegador.
+  geocode: (address) => req(`/places/geocode?q=${encodeURIComponent(address)}`),
+
+  // Busca no Google Places, proxiada. A chave é Worker Secret: no app nativo ela
+  // ia dentro do bundle do APK, o que é exatamente o que a §2 proíbe.
+  searchGooglePlaces: (query, near) => {
+    const params = new URLSearchParams({ q: query })
+    if (near) params.set('near', `${near.latitude},${near.longitude}`)
+    return req(`/places/google-search?${params}`)
+  },
+
+  // ---- Fotos dos lugares (R2) ----
+  // Sobe os BYTES crus com o content-type no cabeçalho. Não passa pelo outbox de
+  // propósito: a fila é de payloads JSON, e serializar megabytes de imagem em
+  // base64 dentro dela inflaria o IndexedDB em ~33% e faria cada flush arrastar
+  // a foto inteira de novo a cada tentativa.
+  uploadPlacePhoto: async (row, blob) => {
+    const headers = { 'Content-Type': row.content_type || 'application/octet-stream' }
+    const token = getAppToken()
+    if (token) headers['Authorization'] = `Bearer ${token}`
+    const params = new URLSearchParams({ place_id: row.place_id })
+    if (row.visit_id) params.set('visit_id', row.visit_id)
+    const res = await fetch(`${BASE}/places/photos/${row.id}?${params}`, {
+      method: 'PUT',
+      headers,
+      body: blob
+    })
+    if (!res.ok) {
+      let detail = ''
+      try { detail = (await res.json()).error || '' } catch {}
+      if (res.status === 401) signalAuth(true)
+      const e = new Error(`${res.status} ${detail}`.trim())
+      e.status = res.status
+      e.detail = detail
+      throw e
+    }
+    return res.json()
+  },
+
   // ---- Stats agregados (o Worker recomputa sobre o D1) ----
   stats: () => req('/stats')
 }
@@ -137,7 +184,9 @@ export const api = {
  */
 const COALESCE = new Set([
   'note:upsert', 'course:upsert', 'goal:upsert', 'task:upsert',
-  'session:upsert', 'review_item:upsert'
+  'session:upsert', 'review_item:upsert',
+  'place:upsert', 'place_visit:upsert', 'place_photo:upsert',
+  'place_list:upsert', 'place_category:upsert'
 ])
 
 export async function enqueue(entity, op, payload, ref_id) {
@@ -221,7 +270,9 @@ export async function flushOutbox() {
 /** Rótulo humano de uma pendência (usado na lista de Configurações). */
 const ENTITY_LABEL = {
   note: 'Nota', course: 'Curso', goal: 'Meta', task: 'Tarefa',
-  session: 'Sessão', review_item: 'Revisão', review_log: 'Resposta'
+  session: 'Sessão', review_item: 'Revisão', review_log: 'Resposta',
+  place: 'Lugar', place_visit: 'Visita', place_photo: 'Foto',
+  place_list: 'Lista', place_category: 'Categoria', place_achievement: 'Conquista'
 }
 
 /**
@@ -279,6 +330,12 @@ const OUTBOX_ROUTES = {
   'review_item:upsert': '/review-items',
   'review_item:bulk': '/review-items',   // lote gerado por IA numa nota só
   'review_log:insert': '/review-logs',
+  'place:upsert': '/places',
+  'place_visit:upsert': '/places/visits',
+  'place_photo:upsert': '/places/photos/meta',
+  'place_list:upsert': '/places/lists',
+  'place_category:upsert': '/places/categories',
+  'place_achievement:upsert': '/places/achievements',
   'session:upsert': '/sessions/sync',
   'session:delete': { method: 'DELETE', path: (item) => `/sessions/${item.ref_id}` }
 }

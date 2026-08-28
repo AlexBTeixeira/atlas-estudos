@@ -4,7 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Atlas Estudos — PWA local-first single-user de captura de aulas, enriquecimento por IA (Gemini), exportação Notion, metas/sessões/gamificação. Stack: React + Vite + Dexie no cliente; Cloudflare Worker + D1 no servidor. Toda comunicação com o Worker é em `pt-BR`; UI e mensagens de erro idem.
+**Atlas — hub pessoal com DOIS apps** que dividem uma casca (identidade visual, banco, sincronização, toasts) e nada mais:
+
+- **Estudos** — captura de aulas, enriquecimento por IA (Gemini/Claude), exportação Notion, metas/sessões/gamificação, agenda, revisão espaçada, grafo de conhecimento.
+- **Lugares** — restaurantes/cafés/bares visitados, com visitas datadas, fotos, mapa, listas temáticas, sorteio, estatísticas e conquistas. É o porte do app nativo **MyPlaces** (Expo/React Native), que foi aposentado: manter dois projetos exigia rebuild e reinstalação a cada ajuste, e o app já era o Atlas visualmente.
+
+Stack: React + Vite + Dexie no cliente; Cloudflare Worker + D1 + R2 no servidor. Toda comunicação com o Worker é em `pt-BR`; UI e mensagens de erro idem. Single-user.
 
 ## Comandos
 
@@ -22,11 +27,15 @@ npm run db:migrate2      # aplica worker/migrations/0002_tasks.sql (tabela tasks
 npm run db:migrate2:remote# idem no D1 remoto — idempotente (CREATE TABLE IF NOT EXISTS)
 npm run db:migrate3      # aplica worker/migrations/0003_review.sql (revisão espaçada) — D1 local
 npm run db:migrate3:remote# idem no D1 remoto — idempotente
+npm run db:migrate4      # aplica worker/migrations/0004_places.sql (app Lugares) — D1 local
+npm run db:migrate4:remote# idem no D1 remoto — idempotente
 npm run db:reset         # DESTRUTIVO: roda scripts/reset-db.sql no D1 local (apaga dados)
 npm run db:reset:remote  # DESTRUTIVO: idem no D1 remoto
 ```
 
-Migrações: `worker/schema.sql` só cria tabelas novas (`CREATE TABLE IF NOT EXISTS`), não altera tabelas existentes. Para bancos já criados, rode os arquivos de `worker/migrations/` (ex.: `0001` campos extra de curso; `0002` tabela `tasks`/Agenda; `0003` tabelas `review_items`/`review_logs` da Revisão — todas idempotentes). Em banco novo, `db:init` já traz tudo.
+Migrações: `worker/schema.sql` só cria tabelas novas (`CREATE TABLE IF NOT EXISTS`), não altera tabelas existentes. Para bancos já criados, rode os arquivos de `worker/migrations/` (ex.: `0001` campos extra de curso; `0002` tabela `tasks`/Agenda; `0003` tabelas `review_items`/`review_logs` da Revisão; `0004` tabelas `place*` do app Lugares — todas idempotentes). Em banco novo, `db:init` já traz tudo.
+
+**Fotos de Lugares exigem um bucket R2** (binding `PHOTOS` em `worker/wrangler.toml`), criado uma vez com `wrangler r2 bucket create atlas-fotos`. Sem ele, todo o resto de Lugares funciona e as fotos ficam só no IndexedDB local (o upload falha e a linha continua marcada como pendente, sem perder nada).
 
 Não há suíte de testes nem linter configurados. Dev workflow: dois terminais (Worker + Vite). Sem o Worker o app abre, funciona offline e grava local (Dexie); IA e Notion exigem o Worker com as chaves como secrets (ou `worker/.dev.vars` em dev). A IA tem dois provedores selecionáveis pela UI (toggle em Configurações → setting `ai_provider`): **Gemini** (`GEMINI_API_KEY`) e **Claude/Anthropic** (`ANTHROPIC_API_KEY`, modelo default `claude-haiku-4-5`). O cliente envia só a escolha (`provider`) no corpo da requisição; nunca a chave. Notion usa `NOTION_API_KEY`.
 
@@ -37,6 +46,18 @@ npx wrangler d1 execute atlas-estudos --file=scripts/migration.sql
 ```
 
 ## Arquitetura
+
+### O hub (dois apps, uma casca)
+
+`src/App.jsx` só decide QUAL app está aberto (`store.app`: `'hub' | 'estudos' | 'lugares'`, persistido no setting `last_app`). Cada app monta a **própria casca** — trilha lateral, abas, telas — porque as navegações diferem de verdade: sete seções em Estudos, quatro em Lugares. `TabBar`/`SideRail`/`TopBar` recebem a lista de abas por prop (`tabs`), então a *aparência* da navegação é literalmente o mesmo componente nos dois; só o conteúdo muda. Os ícones de Lugares moram no `NavIcon` de `TabBar.jsx`, e não num set próprio: dois conjuntos de ícones na mesma casca denunciam a costura.
+
+**Lugares entra por `React.lazy`.** Não é detalhe de performance — é a razão prática de o hub existir como arquitetura e não como uma tela de menu: quem abre o Atlas para estudar não baixa o Leaflet nem o mapa (o chunk de Lugares é ~83 KB gzip, separado).
+
+**Troca de app:** `AppSwitcher` fica ao lado da marca (trilha lateral no desktop, faixa fina `.app-bar` no celular) porque é a pergunta ANTERIOR à navegação — escolher entre Estudos e Lugares vem antes de escolher entre Hoje e Revisão. Enfiá-la em "Mais" a transformaria numa opção. O logo continua sendo SÓ o gesto de sincronizar (duplo clique): empilhar "clique = hub" nele exigiria esperar pelo duplo clique antes de navegar, e 250 ms de atraso em toda troca de app é caro demais para economizar um botão.
+
+**O hub mostra número VIVO, não total.** "47 lugares" é troféu; "3 revisões vencidas" é motivo para entrar. Só o número que exige algo hoje recebe o degradê de marca (`.hub-stat[data-live]`) — se todos brilhassem, nenhum chamaria. Tudo lido do Dexie, nunca da rede: é a primeira tela e não pode esperar o servidor.
+
+Para acrescentar um terceiro app, mexe-se em `src/hub/apps.js` (o registro) e no mapa de `App.jsx`.
 
 **Local-first com sync last-write-wins por `updated_at`.** O D1 é a fonte canônica; o Dexie espelha o mesmo schema (`src/db/db.js` ↔ `worker/schema.sql`) com as MESMAS chaves para que merge seja trivial.
 
@@ -68,6 +89,7 @@ Fluxo de leitura/sync (`pullFromServer` em `src/db/repo.js`): no boot, ao recone
 - `worker/src/index.ts` — roteador único `fetch()`. Path não-`/api` cai em `env.ASSETS.fetch(req)` (SPA fallback). Helpers `upsertCourse/Goal/Note/Session/Task/ReviewItem` aplicam last-write-wins via `ON CONFLICT DO UPDATE … WHERE excluded.updated_at >= notes.updated_at`. `POST /review-items` aceita **um item ou um lote** `{items:[…]}` (uma nota gera ~15 de uma vez); `insertReviewLog` usa `INSERT OR IGNORE` porque o log é append-only e o reenvio do outbox não pode duplicar linha. `GET /review-logs?since=YYYY-MM-DD` limita a descida à janela recente. **`dbUserError`** traduz erro do D1 em 422 com mensagem em pt-BR (tabela/coluna inexistente → “rode a migração”; FK; NOT NULL). É uma exceção deliberada à sanitização de erros: um `INSERT` recusado por FK ou por migração não aplicada vira pendência ETERNA no outbox do cliente, e “Erro interno. Tente novamente.” escondia a única informação que resolveria. O que vaza é nome de tabela/coluna do nosso próprio schema — a regra de sanitizar continua valendo integralmente para o proxy de IA.
 - `worker/src/ai.ts` — `generateReviewItems` extrai questões objetivas e flashcards de UMA nota, devolvendo JSON. `reviewTargets(len)` escala a quantidade pelo tamanho do texto (2q/3f numa nota curta até 10q/14f numa longa) — nota curta com 12 flashcards vira repetição, aula longa com 3 deixa buraco. `normalizeDraft` **descarta em silêncio** item malformado (sem índice de correta válido, com alternativas repetidas): é melhor 5 questões boas que 8 com uma sem resposta certa, que ficaria eternamente na fila marcada como "errei". Diferente de `generateTags`, a falha aqui NÃO é silenciosa — o backfill e o botão da nota precisam saber para repetir.
 - `worker/src/ai.ts` — proxy de IA com dois provedores (`callGemini` / `callClaude`, despachados por `callModel(env, system, user, provider)`; `resolveProvider` cai em `env.AI_PROVIDER` e por fim `'gemini'`). Cada função pública (`enrichText`/`generateTags`/`generateTitle`/`summarizeWeek`) recebe `provider` e checa a chave do provedor escolhido. **Chunking obrigatório >15k chars** (parágrafos `\n\n`; se um parágrafo estoura, frases `(?<=[.!?])\s+`) — herdado do limite do Gemini; com Claude o contexto é maior, mas o chunking é inofensivo. Defaults: Gemini `gemini-2.5-flash-lite` (NÃO 2.0); Claude `claude-haiku-4-5`. Anthropic exige `max_tokens` (8192) e aceita `temperature` no Haiku. Marcadores `___IMAGE_MARKER_X___` devem ser preservados intactos pelo prompt.
+- `worker/src/places.ts` — os serviços externos do app Lugares, que NÃO podem morar no cliente. `geocode` usa o Nominatim/OSM porque a política de uso exige um User-Agent identificável (que o navegador proíbe definir) e porque o cache no D1 faz o mesmo endereço custar uma chamada para todos os dispositivos; guarda até o resultado VAZIO, senão um endereço desconhecido é re-perguntado a cada importação da mesma planilha. `googleSearch` usa a Places API **New** (`places:searchText`) — a antiga, que o app nativo chamava, está em descontinuação — e traduz para pt-BR só os erros que a pessoa consegue RESOLVER (chave inválida, API não habilitada, cota), mandando o resto para o log. `putPhoto`/`getPhoto`/`deletePhoto` são o R2.
 - `worker/src/notion.ts` — porte do `notion_service.py` antigo: parser Markdown→blocos do Notion.
 
 **Tags das notas (curadoria por IA).** Alimentam a busca em Notas e as arestas `tag` do Grafo. Guardadas em `notes.tags` como **JSON string** (`'["cálculo","integrais"]'`), nunca `null` — o default é `'[]'`. Dois caminhos de escrita:
@@ -91,7 +113,28 @@ A meta é em ITENS e não em minutos porque o baralho inteiro vence junto (o bac
 
 **O tempo continua contando:** ao encerrar a rodada, `logReviewSession` (em `src/db/review-repo.js`) grava uma `study_session` concluída com os segundos da sessão, o que dá XP (1/min), streak diário e progresso nas metas semanais do curso — revisar é estudar. Como `study_sessions.course_id` é NOT NULL, a sessão vai para o curso onde se passou MAIS tempo na rodada (fatiar por curso encheria o histórico de sessões de 3 min); abaixo de 2 min ou sem nenhum item com curso, não vira sessão — só o log de revisão, que já sustenta a meta diária.
 
+### App Lugares (`src/places/`)
+
+Porte do MyPlaces nativo. **Nenhuma funcionalidade foi perdida**; o que mudou de tecnologia mudou porque não havia equivalente na web.
+
+- `src/places/state.jsx` — estado do app (abas + pilha de telas, mapa de categorias, localização). Separado do `store.jsx` de propósito: pendurar isto no store global faria o Estudos pagar por este código na abertura, que é o que o `lazy` existe para evitar. O que É compartilhado vem do `useApp()`: tema, toasts, sync. Leituras por `useLiveQuery` — qualquer escrita redesenha a tela sozinha, e some o `useFocusEffect` que o app nativo precisava repetir em toda tela (e que era a origem das listas desatualizadas).
+- `src/places/db/places-repo.js` — repositório local-first. **Desvio deliberado do modelo original:** lá um lugar era um objeto ANINHADO (visitas e fotos dentro dele) num único blob de AsyncStorage; aqui cada coisa é uma linha. Com last-write-wins, uma visita registrada no celular e outra no PC antes de sincronizar são duas linhas que convivem — aninhadas, a segunda gravação do lugar apagaria a primeira visita sem aviso. Em compensação `hydratePlaces` devolve o objeto aninhado às telas, então as regras portadas (nota média, conquistas, estatísticas) ficaram idênticas. `savePlace` recebe patch PARCIAL e preserva o resto da linha: `recomputeRating` manda só `{id, rating}`, e cair no default renomeava o lugar para "Sem nome" — e o apagão ia para o D1 junto, por last-write-wins.
+- `src/places/lib/photos.js` — as fotos, que no app nativo **não eram guardadas** (`savePhoto` devolvia a URI do seletor; os bytes ficavam no sistema de arquivos do telefone). Agora: comprime no cliente (máx. 1600px, JPEG q0.82 — foto de celular tem 4–8 MB e o IndexedDB do Safari despeja origens grandes), grava o blob LOCAL primeiro, sobe ao R2 depois (`uploadPendingPhotos`, em série). **Não passa pelo outbox**: a fila é de payloads JSON, e serializar megabytes em base64 nela inflaria o IndexedDB em ~33% e arrastaria a foto inteira a cada tentativa.
+- `src/places/lib/categories.js` — as oito categorias padrão se distinguem por FORMA (o mesmo `CategoryGlyph` dos cursos), nunca por cor; só categoria criada à mão tem cor, porque ali a cor é escolha de uma pessoa. **Exceção: o mapa.** `CATEGORY_MAP_COLORS` existe porque pin monocromático sobre tile colorido vira mancha — ali a cor distingue pin de pin sobre um fundo que não controlamos.
+- `src/places/lib/csv-import.js` — a porta de entrada real: a lista nasceu numa planilha em pt-BR. Aceita `,`/`;`/tab, cabeçalho sem acento, e datas em ISO, `dd/mm/aaaa`, `mm/aaaa` ou só o ano. `generateVisitDates` reconstrói N visitas entre a primeira e a última data: primeira e última exatas, as do meio sorteadas no intervalo. É declaradamente aproximado, mas põe o histórico no calendário e no gráfico de ritmo, que é para o que ele serve.
+- `src/places/screens/MapScreen.jsx` — **Leaflet + tiles do OpenStreetMap**, sem chave e sem custo por carregamento. `react-native-maps` não tem implementação web; em compensação o uso era raso (pinos, enquadrar, abrir no Google Maps) e tudo sobreviveu, inclusive o modo Rota (seleciona pins na ordem → abre a rota no Google Maps com waypoints). O pin é SVG desenhado à mão com o ícone da categoria dentro, via `divIcon` (o Leaflet não aceita componente React).
+- `src/places/screens/` — Explorar, Mapa, Salvos, Mais (abas); ficha do lugar, formulário, visita, estatísticas, conquistas, galeria, sorteio, próximos, listas, categorias, importação, busca no Google (pilha). `PlaceForm` é UMA tela para criar e editar: no app nativo eram duas com os mesmos onze campos, e foi assim que a "capa" acabou funcionando diferente em cada uma.
+- **Conquistas** são conferidas em `state.jsx` sempre que os dados mudam, e não ao abrir a tela como no app nativo — lá, quem nunca entrava na aba nunca desbloqueava nada, e aí tudo caía de uma vez.
+
+**Nativo → web, o que mudou:** mapa (Google → Leaflet/OSM), geocodificação (`Location.geocodeAsync`, que nem existe na web → Nominatim proxiado, com cache no D1), busca de lugares (chave no bundle do APK → Worker Secret proxiado), fotos (URI no telefone → R2 + blob local), compartilhar (`Share` → `navigator.share` com queda para a área de transferência no desktop), animações (Reanimated → CSS). **A única perda é o retorno háptico no iPhone** (o Safari não implementa `navigator.vibrate`).
+
+**Segurança:** a chave do Google Maps era lida do `app.json` embutido no APK — qualquer pessoa com o arquivo tinha a chave. Agora é o Worker Secret `GOOGLE_MAPS_API_KEY` e o cliente só conhece `/api/places/google-search` e `/api/places/google-photo`. A URL da foto do Google carrega a chave, por isso os bytes passam pelo Worker e as fotos escolhidas são COPIADAS para o acervo, em vez de linkadas.
+
+**Sincronização de Lugares:** mesmo local-first do resto — `place`, `place_visit`, `place_photo` (só o tombstone de exclusão), `place_list`, `place_category`, `place_achievement` no outbox; descida por `GET /api/places/bundle`, um pacote só, porque são seis tabelas pequenas e o custo real é o número de idas ao servidor. `scheduleSync` agrupa em 1,2 s: salvar um lugar com cinco fotos dispara seis escritas, e sem o agrupamento seriam seis flushes com o cadastro ainda aberto na tela. Excluir um lugar apaga as fotos do R2 à mão (a FK do D1 derruba o metadado; o objeto no bucket não tem FK e ficaria órfão ocupando espaço para sempre).
+
 ### Identidade visual Atlas v2 (sóbrio)
+
+Vale para os DOIS apps, sem exceção — o MyPlaces nativo já era um porte destes mesmos tokens (`constants/Colors.ts` era `tokens.css` em TypeScript), então a migração não reabriu nenhuma decisão visual; na web ele até ficou mais fiel, porque as fontes de verdade carregam (no nativo caíam em `System`).
 
 Preto e branco nos dois modos (`src/styles/tokens.css`). O degradê de marca `linear-gradient(135deg,#5a7d4a,#3a5fbf)` (musgo→anil) só aparece em: ponto da logo, chip ativo, tab ativo, FAB e "momentos especiais" (ícone, anel de progresso, badge de conquista desbloqueada). Categorias de curso distinguem-se por **forma** (`CategoryGlyph.jsx`: square/circle/triangle/leaf/diamond/bag/star/dot), nunca por cor. Fontes: Bricolage Grotesque (display), Manrope (texto), JetBrains Mono (meta).
 
@@ -101,6 +144,9 @@ Preto e branco nos dois modos (`src/styles/tokens.css`). O degradê de marca `li
 - Datas sempre ISO 8601 em UTC (`new Date().toISOString()`).
 - Settings em D1/Dexie guardam SÓ preferências não sensíveis (ex.: `auto_save_interval`, `theme`). Nunca chaves de API.
 - `gamification` é singleton (id=1). `achievements` são append-only por slug.
+- Tabelas de Lugares levam prefixo `place_` (exceto `places`): o banco é compartilhado por dois apps, e sem espaço de nomes a conquista "Explorador" de Lugares colidiria com a de Estudos. Idem no Dexie.
+- Campos "sim/não" vêm do SQLite como 0/1 e são convertidos para booleano em `hydratePlaces`, NÃO na tela: `{visit.poa_em_dobro && <Badge/>}` com o valor `0` faz o React desenhar um "0" solto no meio do cartão.
+- Cartão clicável que CONTÉM um botão (o coração do `PlaceCard`) é `div` com `role="button"` + teclado, nunca `<button>`: botão dentro de botão é HTML inválido, o navegador desfaz o aninhamento e o toque no coração passa a abrir a ficha.
 - Soft-delete em courses (`archived=1`); hard-delete em goals/notes/review_items. `review_logs` é append-only e nunca é apagado por item excluído (o histórico da meta diária sobrevive).
 - Worker e D1 vivem no mesmo domínio em produção (Worker serve `dist/` via `[assets]` com SPA fallback). Em dev, Vite faz proxy `/api/*` → `127.0.0.1:8787`.
 - PWA: app shell cache-first; `/api/*` network-first com timeout de 6s (offline cai para Dexie + outbox).

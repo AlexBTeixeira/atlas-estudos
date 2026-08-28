@@ -45,6 +45,29 @@ db.version(4).stores({
   review_logs: 'id, item_id, note_id, day, rated_at'
 })
 
+// v5: MyPlaces — o segundo app do hub. Tabelas com prefixo `place_` porque o
+// Atlas já tem `achievements` (conquistas de estudo) e `notes`: dois apps no
+// mesmo banco só convivem se cada um tiver o seu espaço de nomes.
+//
+// O modelo do app original guardava visitas e fotos DENTRO do lugar (um blob
+// JSON no AsyncStorage). Aqui elas viram tabelas próprias de propósito: com
+// last-write-wins por linha, uma visita registrada no celular e outra no PC
+// sobreviveriam as duas — aninhadas, a última gravação apagaria a outra.
+//
+// `place_photo_blobs` é LOCAL-ONLY (mesmo princípio de `note_images`): os bytes
+// vão para o R2 e só a referência sincroniza; o blob local é o cache que faz a
+// foto aparecer instantaneamente e continuar visível offline.
+db.version(5).stores({
+  places: 'id, name, category, status, is_favorite, rating, updated_at, created_at',
+  place_visits: 'id, place_id, date, updated_at, created_at',
+  place_photos: 'id, place_id, visit_id, uploaded, updated_at, created_at',
+  place_lists: 'id, name, updated_at, created_at',
+  place_categories: 'id, name, updated_at, created_at',
+  place_achievements: 'id, unlocked_at',
+  place_photo_blobs: 'id',
+  place_geocode: 'q'
+})
+
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2))
 
