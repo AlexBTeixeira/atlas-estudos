@@ -4,6 +4,8 @@ import Sheet from '../../components/Sheet.jsx'
 import { usePlaces } from '../state.jsx'
 import { CategoryPill, StarRating, Photo, PhotoViewer } from '../components/bits.jsx'
 import Icon from '../components/Icon.jsx'
+import { companionIcon, companionLabel } from '../lib/companions.js'
+import { subtypeLabel } from '../lib/subtypes.js'
 import { categoryInfo } from '../lib/categories.js'
 import { sharePlace } from '../lib/places-export.js'
 import {
@@ -11,18 +13,12 @@ import {
   duplicatePlace, setCoverPhoto, togglePlaceInList, togglePermanentlyClosed
 } from '../db/places-repo.js'
 
-const COMPANION_META = {
-  alone: { label: 'Sozinho', icon: 'user' },
-  family: { label: 'Família', icon: 'home' },
-  friends: { label: 'Amigos', icon: 'users' },
-  partner: { label: 'Namorada', icon: 'heart' }
-}
 
 const dateLabel = (iso) =>
   new Date(iso).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' })
 
 export default function PlaceDetail({ id }) {
-  const { places, lists, catMap, isDark, push, back, replace, notify } = usePlaces()
+  const { places, lists, catMap, isDark, push, back, replace, notify, subtypeMap } = usePlaces()
   const place = places.find((p) => p.id === id)
   const [viewer, setViewer] = useState(null)
   const [confirm, setConfirm] = useState(null)   // 'place' | { visitId }
@@ -104,6 +100,12 @@ export default function PlaceDetail({ id }) {
           <div className="place-hero-title">
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
               <CategoryPill info={info} variant="overlay" isDark={isDark} />
+              {/* Subtipo ao lado da categoria: "Restaurante · Sushi" é o par que
+                  identifica o lugar; separá-los em duas partes da tela obrigaria
+                  a procurar a segunda metade. */}
+              {place.subtype && (
+                <span className="place-badge">{subtypeLabel(subtypeMap, place.subtype)}</span>
+              )}
               {isWishlist && <span className="place-badge is-brand">Quero ir</span>}
               {place.is_permanently_closed && (
                 <span className="place-badge is-closed"><Icon name="ban" size={10} /> Fechou</span>
@@ -275,7 +277,9 @@ export default function PlaceDetail({ id }) {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 'var(--space-md)' }}>
                 {place.visits.map((visit, index) => {
                   const photos = (place.photos || []).filter((ph) => ph.visit_id === visit.id)
-                  const companion = visit.companion ? COMPANION_META[visit.companion] : null
+                  // `visit.companions` já vem normalizado por `hydratePlaces` —
+                  // inclusive para as visitas antigas, que só têm o singular.
+                  const companions = visit.companions || []
                   return (
                     <article key={visit.id} className="visit-card">
                       {/* Só a visita mais recente acende: é a linha do tempo, e o
@@ -299,14 +303,16 @@ export default function PlaceDetail({ id }) {
                           <Icon name="close" size={14} />
                         </button>
                       </header>
-                      {(companion || visit.poa_em_dobro) && (
+                      {(companions.length > 0 || visit.poa_em_dobro) && (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
                           {visit.poa_em_dobro && (
                             <span className="visit-badge"><Icon name="cutlery" size={10} /> Poa em Dobro</span>
                           )}
-                          {companion && (
-                            <span className="visit-badge"><Icon name={companion.icon} size={10} /> {companion.label}</span>
-                          )}
+                          {companions.map((c) => (
+                            <span key={c} className="visit-badge">
+                              <Icon name={companionIcon(c)} size={10} /> {companionLabel(c)}
+                            </span>
+                          ))}
                         </div>
                       )}
                       {visit.comment && <p className="t-body tsec" style={{ margin: '8px 0 0' }}>{visit.comment}</p>}

@@ -2,6 +2,7 @@ import { PressableScale } from '../../components/primitives.jsx'
 import { CategoryMark, CategoryPill, StarRating, Photo } from './bits.jsx'
 import Icon from './Icon.jsx'
 import { categoryInfo } from '../lib/categories.js'
+import { subtypeLabel } from '../lib/subtypes.js'
 
 /**
  * Cartão de lugar em três variantes — as mesmas do app nativo, porque cada uma
@@ -34,8 +35,11 @@ const cardRole = (onOpen) => ({
   }
 })
 
-export default function PlaceCard({ place, catMap, variant = 'row', isDark, onOpen, onToggleFavorite }) {
+export default function PlaceCard({ place, catMap, subtypeMap, variant = 'row', isDark, onOpen, onToggleFavorite }) {
   const info = categoryInfo(catMap, place.category)
+  // O subtipo e o que separa um sushi de uma churrascaria numa lista de
+  // sessenta "Restaurante" — na lista ele diz mais que a categoria.
+  const subLabel = place.subtype ? subtypeLabel(subtypeMap, place.subtype) : ''
   const cover = place.gallery?.[0] || null
   const isWishlist = place.status === 'wishlist'
   const isClosed = !!place.is_permanently_closed
@@ -87,6 +91,9 @@ export default function PlaceCard({ place, catMap, variant = 'row', isDark, onOp
         </div>
         <div style={{ padding: 'var(--space-sm)' }}>
           <div className="t-cardTitle clamp-2" style={{ fontSize: 15 }}>{place.name}</div>
+          {subLabel && (
+            <div className="t-meta uppercase tsec clamp-1" style={{ marginTop: 3 }}>{subLabel}</div>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 6 }}>
             {statusLine}
             {place.visits.length > 0 && <span className="t-meta tter">{place.visits.length}×</span>}
@@ -105,6 +112,7 @@ export default function PlaceCard({ place, catMap, variant = 'row', isDark, onOp
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3, minWidth: 0 }}>
             {statusLine}
             {place.visits.length > 0 && <span className="t-meta tter">{place.visits.length}×</span>}
+            {subLabel && <span className="t-meta uppercase tsec clamp-1">{subLabel}</span>}
             {place.address && (
               <span className="t-meta uppercase tter clamp-1">{place.address.split(',')[0]}</span>
             )}
@@ -137,8 +145,10 @@ export default function PlaceCard({ place, catMap, variant = 'row', isDark, onOp
           <span className="t-cardTitle clamp-1" style={{ flex: 1 }}>{place.name}</span>
           {heart}
         </span>
-        {place.address && (
-          <span className="t-meta uppercase tter clamp-1" style={{ marginTop: 2 }}>{place.address}</span>
+        {(subLabel || place.address) && (
+          <span className="t-meta uppercase tter clamp-1" style={{ marginTop: 2 }}>
+            {[subLabel, place.address].filter(Boolean).join(' · ')}
+          </span>
         )}
         <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 6 }}>
           {statusLine}

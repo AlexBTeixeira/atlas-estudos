@@ -3,10 +3,13 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Screen, PressableScale, MetaLabel } from '../../components/primitives.jsx'
 import { usePlaces } from '../state.jsx'
-import { PlacesHeader, Chips, CategoryMark } from '../components/bits.jsx'
+import { PlacesHeader, Chips, CategoryMark, Toggle } from '../components/bits.jsx'
 import Icon from '../components/Icon.jsx'
 import { categoryInfo, pinColor, CATEGORY_ICONS } from '../lib/categories.js'
 import { haversineDistance, formatDistance, coordsOf } from '../lib/distance.js'
+import { CITIES, ALL_CITIES, DEFAULT_CITY, getCity, citiesInUse, cityOfPlace } from '../lib/cities.js'
+import { COMPANIONS, placeVisitedWith, companionCounts } from '../lib/companions.js'
+import { getSetting, setSetting } from '../../db/db.js'
 
 /**
  * Mapa — o único lugar do porte que trocou de tecnologia.
@@ -20,8 +23,8 @@ import { haversineDistance, formatDistance, coordsOf } from '../lib/distance.js'
  * app) já era delegado ao Google Maps por link, e continua sendo.
  */
 
-/** Porto Alegre — a cidade da maior parte dos lugares. Enquadramento inicial de quem ainda não tem pin. */
-const POA = { lat: -30.0346, lng: -51.2177, zoom: 12 }
+/** Porto Alegre — a cidade da maior parte dos lugares e o enquadramento padrão. */
+const POA = getCity(DEFAULT_CITY)
 
 export default function MapScreen() {
   const { places, catMap, isDark, push, userLocation, requestLocation, notify } = usePlaces()
@@ -30,16 +33,35 @@ export default function MapScreen() {
   const layerRef = useRef(null)
   const userMarkerRef = useRef(null)
   const [filter, setFilter] = useState('todos')
+  // Cidade: começa em Porto Alegre SEMPRE, e a última escolha é lembrada. O
+  // default fixo é de propósito — abrir o mapa no enquadramento de uma viagem
+  // de três dias atrás, porque foi a última coisa olhada, seria pior do que
+  // abrir onde estão 90% dos lugares.
+  const [city, setCityState] = useState(DEFAULT_CITY)
+  const [companion, setCompanion] = useState(null)
   const [selected, setSelected] = useState(null)
   const [routeMode, setRouteMode] = useState(false)
   const [routeSel, setRouteSel] = useState([])
   const [showLegend, setShowLegend] = useState(false)
 
   const pinned = useMemo(() => places.filter((p) => coordsOf(p)), [places])
+
+  const { cities, unplaced } = useMemo(() => citiesInUse(places), [places])
+  const compCounts = useMemo(() => companionCounts(places), [places])
+
   const visible = useMemo(
-    () => pinned.filter((p) => filter === 'todos' || p.category === filter),
-    [pinned, filter]
+    () => pinned.filter((p) =>
+      (filter === 'todos' || p.category === filter) &&
+      (city === ALL_CITIES || cityOfPlace(p) === city) &&
+      (!companion || placeVisitedWith(p, companion))
+    ),
+    [pinned, filter, city, companion]
   )
+
+  // A escolha de cidade é lembrada entre sessões, mas NÃO é o valor inicial:
+  // o boot lê a preferência só para não perder o recorte ao trocar de aba.
+  useEffect(() => { getSetting('places_map_city', DEFAULT_CITY).then((v) => setCityState(v || DEFAULT_CITY)) }, [])
+  const setCity = (id) => { setCityState(id); setSetting('places_map_city', id).catch(() => {}) }
 
   // --- criação do mapa (uma vez)
   useEffect(() => {
@@ -117,14 +139,20 @@ export default function MapScreen() {
     const map = mapRef.current
     if (!map) return
     const pts = visible.map((p) => { const c = coordsOf(p); return [c.latitude, c.longitude] })
-    if (pts.length === 0) return map.setView([POA.lat, POA.lng], POA.zoom)
+    // Sem pin visível, enquadra a CIDADE escolhida — e não Porto Alegre fixo.
+    // Filtrar por Floripa e cair em Porto Alegre porque o filtro deu zero era
+    // exatamente o tipo de resposta que não diz o que aconteceu.
+    if (pts.length === 0) {
+      const c = city === ALL_CITIES ? getCity(DEFAULT_CITY) : getCity(city)
+      return map.setView([c.lat, c.lng], c.zoom)
+    }
     if (pts.length === 1) return map.setView(pts[0], 15)
     map.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: 16 })
   }
 
   // Reenquadra quando o filtro muda — sem isso, filtrar por "Café" pode deixar a
   // tela apontada para um bairro onde não sobrou nenhum pin.
-  useEffect(() => { fitAll() }, [visible.length, filter]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { fitAll() }, [visible.length, filter, city, companion]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openRoute = () => {
     const ordered = routeSel.map((id) => visible.find((p) => p.id === id)).filter(Boolean)
@@ -178,6 +206,57 @@ export default function MapScreen() {
           </PressableScale>
         }
       />
+
+      {/* Cidade + com quem. A cidade é o recorte principal do mapa: com lugares
+          de viagem no acervo, "enquadrar tudo" abria o Brasil inteiro para
+          mostrar dois pins em Floripa e quarenta em Porto Alegre. */}
+      <div className="places-mapbar">
+        <label className="places-city">
+          <Icon name="pin" size={13} />
+          <select
+            value={city}
+            onChange={(e) => setCity(e.target.value)}
+            aria-label="Cidade do mapa"
+          >
+            {cities.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}{c.count ? ` (${c.count})` : ''}
+              </option>
+            ))}
+            <option value={ALL_CITIES}>
+              Todas as cidades{pinned.length ? ` (${pinned.length})` : ''}
+            </option>
+          </select>
+        </label>
+
+        {COMPANIONS.filter((c) => compCounts.get(c.v)).length > 0 && (
+          <div className="places-mapbar-comp">
+            <Toggle active={!companion} label="Todos" onClick={() => setCompanion(null)} />
+            {COMPANIONS.filter((c) => compCounts.get(c.v)).map((c) => (
+              <Toggle
+                key={c.v}
+                active={companion === c.v}
+                icon={c.icon}
+                label={c.label}
+                onClick={() => setCompanion(companion === c.v ? null : c.v)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Lugares com coordenada fora de qualquer cidade do catálogo. Sem este
+          aviso, eles simplesmente sumiriam e pareceriam dado perdido. */}
+      {city !== ALL_CITIES && unplaced > 0 && (
+        <div className="places-mapbar-note">
+          <MetaLabel>
+            {unplaced} {unplaced === 1 ? 'lugar fora' : 'lugares fora'} das cidades da lista ·{' '}
+          </MetaLabel>
+          <button type="button" className="places-linkish" onClick={() => setCity(ALL_CITIES)}>
+            ver todas
+          </button>
+        </div>
+      )}
 
       <Chips options={categoryOptions} activeId={filter} onChange={setFilter} isDark={isDark} />
 

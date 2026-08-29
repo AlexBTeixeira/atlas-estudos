@@ -68,6 +68,18 @@ db.version(5).stores({
   place_geocode: 'q'
 })
 
+// v6: subtipos de categoria (sushi dentro de restaurante) + acompanhantes
+// múltiplos por visita + cidade do lugar.
+//
+// Só `places` e a tabela nova precisam de versão: `companions` da visita é campo
+// SEM índice (o filtro varre a lista de visitas do lugar, que tem dezenas de
+// linhas, não milhares) e o Dexie não exige bump para campos não indexados.
+// Redeclarar `places` aqui acrescenta o índice `subtype` preservando as linhas.
+db.version(6).stores({
+  places: 'id, name, category, subtype, status, is_favorite, rating, updated_at, created_at',
+  place_subtypes: 'id, category, name, updated_at, created_at'
+})
+
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2))
 

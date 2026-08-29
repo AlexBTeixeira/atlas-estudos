@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import CategoryGlyph from '../../components/CategoryGlyph.jsx'
-import { PressableScale, MetaLabel } from '../../components/primitives.jsx'
+import { PressableScale, MetaLabel, inputStyle } from '../../components/primitives.jsx'
 import Icon from './Icon.jsx'
 import { categoryColor } from '../lib/categories.js'
-import { photoUrl } from '../lib/photos.js'
+import { photoUrl, photoUrlAsync, remotePhotoUrl } from '../lib/photos.js'
 
 /**
  * Peças pequenas de Lugares. Todas apoiadas nas primitivas do Atlas — a
@@ -161,23 +161,154 @@ export function PlacesHeader({ title, meta, right, onBack }) {
   )
 }
 
-/** Miniatura de foto que resolve a URL (blob local ou Worker/R2). */
+/**
+ * Miniatura de foto que resolve a URL (blob local ou Worker/R2).
+ *
+ * A resolução é ASSÍNCRONA e passa pelo estado do componente. A versão anterior
+ * chamava `photoUrl()` no `useState` inicial, que devolvia a URL remota, e a
+ * leitura do blob local terminava depois — atualizando um Map que o React não
+ * observa. Resultado: a miniatura ficava presa na URL remota (que, sem o cookie
+ * de acesso, respondia 401) e o `onError` a escondia. Era esta a "foto que não
+ * carrega na miniatura", mesmo com os bytes ali, no próprio aparelho.
+ *
+ * Se a URL escolhida falhar, cai para a outra UMA vez antes de desistir: um
+ * blob revogado pela limpeza do navegador ainda tem cópia no R2, e uma remota
+ * fora do ar ainda pode ter blob local.
+ */
 export function Photo({ photo, alt = '', style, className, onClick }) {
-  const [src, setSrc] = useState(() => photoUrl(photo))
-  useEffect(() => { setSrc(photoUrl(photo)) }, [photo?.id])
-  if (!photo) return null
+  const id = typeof photo === 'string' ? photo : photo?.id
+  const [src, setSrc] = useState(null)
+  const [failed, setFailed] = useState(false)
+  const triedRemote = useRef(false)
+
+  useEffect(() => {
+    let alive = true
+    setFailed(false)
+    triedRemote.current = false
+    if (!id) { setSrc(null); return }
+    // Pinta na hora o que já estiver resolvido e corrige depois, se necessário —
+    // sem isso, toda rolagem da galeria teria um quadro em branco.
+    setSrc(photoUrl(id))
+    photoUrlAsync(id).then((url) => { if (alive && url) setSrc(url) }).catch(() => {})
+    return () => { alive = false }
+  }, [id])
+
+  if (!id || failed) {
+    // Placeholder discreto em vez do ícone quebrado do navegador — e em vez de
+    // `visibility: hidden`, que deixava um buraco do tamanho da foto na grade.
+    return failed ? <span className="photo-missing" aria-label="Foto indisponível" style={style} /> : null
+  }
+
   return (
     <img
-      src={src}
+      src={src || undefined}
       alt={alt}
       loading="lazy"
       onClick={onClick}
       className={className}
-      // Uma foto que não carrega (offline, sem blob local) some em vez de deixar
-      // o ícone quebrado do navegador na galeria.
-      onError={(e) => { e.currentTarget.style.visibility = 'hidden' }}
+      onError={() => {
+        const remote = remotePhotoUrl(id)
+        if (!triedRemote.current && src !== remote) {
+          triedRemote.current = true
+          setSrc(remote)
+        } else {
+          setFailed(true)
+        }
+      }}
       style={{ objectFit: 'cover', display: 'block', ...style }}
     />
+  )
+}
+
+/**
+ * Seletor de SUBTIPO — o que o lugar é dentro da categoria.
+ *
+ * Mostra as sugestões da categoria escolhida mais os subtipos já criados, e
+ * deixa criar um novo ali mesmo, sem sair do cadastro: obrigar a pessoa a
+ * abandonar o formulário para registrar "Confeitaria" numa tela de
+ * configurações garantiria que ninguém usasse o campo.
+ *
+ * O campo de criação só aparece quando pedido (`+ Criar`), porque na maioria
+ * das vezes a sugestão certa já está na lista e um input aberto convida a
+ * digitar uma variação do que já existe.
+ */
+export function SubtypePicker({ options = [], value, onChange, onCreate, categoryLabel }) {
+  const [creating, setCreating] = useState(false)
+  const [draft, setDraft] = useState('')
+
+  const submit = async () => {
+    const name = draft.trim()
+    if (!name) { setCreating(false); return }
+    const created = await onCreate?.(name)
+    if (created) onChange(created.id)
+    setDraft('')
+    setCreating(false)
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+        {options.map((opt) => {
+          const active = value === opt.id
+          return (
+            <PressableScale
+              key={opt.id}
+              onClick={() => onChange(active ? '' : opt.id)}
+              aria-pressed={active}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                padding: '7px 11px', borderRadius: 'var(--radius-sm)',
+                border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                background: active ? 'var(--accent)' : 'transparent',
+                color: active ? 'var(--accent-text)' : 'var(--text)',
+                fontSize: 13, fontFamily: 'var(--font-text)', fontWeight: 500
+              }}
+            >
+              {opt.name}
+            </PressableScale>
+          )
+        })}
+
+        {!creating && (
+          <PressableScale
+            onClick={() => setCreating(true)}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              padding: '7px 11px', borderRadius: 'var(--radius-sm)',
+              border: '1px dashed var(--border-strong)', background: 'transparent',
+              color: 'var(--text-secondary)', fontSize: 13, fontWeight: 500
+            }}
+          >
+            <Icon name="plus" size={12} /> Criar
+          </PressableScale>
+        )}
+      </div>
+
+      {creating && (
+        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+          <input
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); submit() }
+              if (e.key === 'Escape') { setDraft(''); setCreating(false) }
+            }}
+            placeholder={categoryLabel ? `Novo subtipo de ${categoryLabel.toLowerCase()}…` : 'Novo subtipo…'}
+            style={{ ...inputStyle, flex: 1 }}
+          />
+          <PressableScale onClick={submit} className="btn btn-ghost" style={{ flexShrink: 0 }}>
+            Adicionar
+          </PressableScale>
+        </div>
+      )}
+
+      {!options.length && !creating && (
+        <div style={{ marginTop: 6 }}>
+          <MetaLabel>Nenhum subtipo nesta categoria ainda — crie o primeiro</MetaLabel>
+        </div>
+      )}
+    </div>
   )
 }
 

@@ -14,7 +14,7 @@ import Icon from '../components/Icon.jsx'
  * não lendo.
  */
 export default function Saved() {
-  const { places, catMap, isDark, push } = usePlaces()
+  const { places, catMap, isDark, push, subtypeMap } = usePlaces()
   const favorites = useMemo(() => places.filter((p) => p.is_favorite), [places])
 
   return (
@@ -43,6 +43,7 @@ export default function Saved() {
                 key={p.id}
                 place={p}
                 catMap={catMap}
+                subtypeMap={subtypeMap}
                 isDark={isDark}
                 variant="grid"
                 onOpen={() => push('place', { id: p.id })}

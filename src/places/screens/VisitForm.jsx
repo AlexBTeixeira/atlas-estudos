@@ -5,13 +5,7 @@ import { PlacesHeader, PhotoPicker } from '../components/bits.jsx'
 import Icon from '../components/Icon.jsx'
 import { saveVisit, deletePhotoRow } from '../db/places-repo.js'
 import { addPhotos } from '../lib/photos.js'
-
-const COMPANIONS = [
-  { v: 'alone', label: 'Sozinho', icon: 'user' },
-  { v: 'family', label: 'Família', icon: 'home' },
-  { v: 'friends', label: 'Amigos', icon: 'users' },
-  { v: 'partner', label: 'Namorada', icon: 'heart' }
-]
+import { COMPANIONS, toggleCompanion, visitCompanions, companionsSummary } from '../lib/companions.js'
 
 const RATING_LABEL = ['Toque para avaliar', 'Ruim', 'Regular', 'Bom', 'Muito bom', 'Excelente']
 const RATING_COPY = ['', 'Vou anotar pra lembrar.', 'Tinha potencial.', 'Voltaria.', 'Foi muito bom.', 'Foi inesquecível.']
@@ -31,7 +25,7 @@ export default function VisitForm({ placeId, visitId }) {
   const [rating, setRating] = useState(0)
   const [comment, setComment] = useState('')
   const [date, setDate] = useState(() => dayKey(new Date()))
-  const [companion, setCompanion] = useState(null)
+  const [companions, setCompanions] = useState([])
   const [poaEmDobro, setPoaEmDobro] = useState(false)
   const [saving, setSaving] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
@@ -48,7 +42,7 @@ export default function VisitForm({ placeId, visitId }) {
     setRating(editing.rating)
     setComment(editing.comment || '')
     setDate(String(editing.date).split('T')[0])
-    setCompanion(editing.companion || null)
+    setCompanions(visitCompanions(editing))
     setPoaEmDobro(!!editing.poa_em_dobro)
   }, [visitId]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -79,7 +73,7 @@ export default function VisitForm({ placeId, visitId }) {
         date: new Date(`${date}T12:00:00`).toISOString(),
         rating,
         comment,
-        companion,
+        companions,
         poa_em_dobro: poaEmDobro
       })
       if (visitId) {
@@ -172,18 +166,28 @@ export default function VisitForm({ placeId, visitId }) {
           />
         </div>
 
+        {/* Com quem? — SELEÇÃO MÚLTIPLA.
+            Era um valor só, e isso obrigava a mentir em toda ida que teve mais
+            de uma companhia: jantar com a namorada e a família virava um dos
+            dois. "Sozinho" continua exclusivo, porque marcá-lo junto com
+            "amigos" não descreve ida nenhuma (ver lib/companions.js). */}
         <div style={{ marginTop: 'var(--space-lg)' }}>
-          <MetaLabel>Com quem?</MetaLabel>
-          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 'var(--space-sm)' }}>
+            <MetaLabel>Com quem?</MetaLabel>
+            <span className="t-label tsec clamp-1" style={{ fontSize: 12, minWidth: 0, textAlign: 'right' }}>
+              {companions.length ? companionsSummary(companions) : 'pode marcar mais de um'}
+            </span>
+          </div>
+          <div className="companion-grid">
             {COMPANIONS.map((opt) => {
-              const on = companion === opt.v
+              const on = companions.includes(opt.v)
               return (
                 <PressableScale
                   key={opt.v}
-                  onClick={() => setCompanion(on ? null : opt.v)}
+                  onClick={() => setCompanions((c) => toggleCompanion(c, opt.v))}
                   aria-pressed={on}
                   style={{
-                    flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
                     padding: '11px 4px', borderRadius: 'var(--radius-md)',
                     border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
                     background: on ? 'var(--accent)' : 'var(--surface)',

@@ -409,17 +409,19 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
       // o numero de idas ao servidor, nao o volume. Seis GETs para desenhar a
       // primeira tela seria seis vezes a latencia por nada.
       if (path === '/places/bundle' && req.method === 'GET') {
-        const [pl, vs, ph, ls, cs, ac] = await Promise.all([
+        const [pl, vs, ph, ls, cs, st, ac] = await Promise.all([
           env.DB.prepare('SELECT * FROM places ORDER BY updated_at DESC').all(),
           env.DB.prepare('SELECT * FROM place_visits ORDER BY date DESC').all(),
           env.DB.prepare('SELECT * FROM place_photos ORDER BY created_at').all(),
           env.DB.prepare('SELECT * FROM place_lists ORDER BY created_at').all(),
           env.DB.prepare('SELECT * FROM place_categories ORDER BY created_at').all(),
+          env.DB.prepare('SELECT * FROM place_subtypes ORDER BY created_at').all(),
           env.DB.prepare('SELECT * FROM place_achievements').all()
         ])
         return json({
           places: pl.results, visits: vs.results, photos: ph.results,
-          lists: ls.results, categories: cs.results, achievements: ac.results
+          lists: ls.results, categories: cs.results, subtypes: st.results,
+          achievements: ac.results
         })
       }
 
@@ -427,6 +429,7 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
       if (path === '/places/visits' && req.method === 'POST') return json(await upsertPlaceVisit(env, body as any))
       if (path === '/places/lists' && req.method === 'POST') return json(await upsertPlaceList(env, body as any))
       if (path === '/places/categories' && req.method === 'POST') return json(await upsertPlaceCategory(env, body as any))
+      if (path === '/places/subtypes' && req.method === 'POST') return json(await upsertPlaceSubtype(env, body as any))
       if (path === '/places/achievements' && req.method === 'POST') {
         const a = body as any
         // Append-only por slug: reenviar o outbox nao pode "redesbloquear" nada.
@@ -651,10 +654,11 @@ async function upsertPlace(env: Env, p: any) {
     return { ok: true }
   }
   await env.DB.prepare(
-    `INSERT INTO places (id,name,category,address,lat,lng,notes,rating,tags,is_favorite,status,
+    `INSERT INTO places (id,name,category,subtype,city,address,lat,lng,notes,rating,tags,is_favorite,status,
        cover_photo_id,is_permanently_closed,closed_at,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category,
+       subtype=excluded.subtype, city=excluded.city,
        address=excluded.address, lat=excluded.lat, lng=excluded.lng, notes=excluded.notes,
        rating=excluded.rating, tags=excluded.tags, is_favorite=excluded.is_favorite,
        status=excluded.status, cover_photo_id=excluded.cover_photo_id,
@@ -662,7 +666,8 @@ async function upsertPlace(env: Env, p: any) {
        updated_at=excluded.updated_at
      WHERE excluded.updated_at >= places.updated_at`
   ).bind(
-    p.id || crypto.randomUUID(), p.name || 'Sem nome', p.category || 'other', p.address || '',
+    p.id || crypto.randomUUID(), p.name || 'Sem nome', p.category || 'other',
+    p.subtype || '', p.city || '', p.address || '',
     p.lat ?? null, p.lng ?? null, p.notes || '', p.rating ?? 0,
     typeof p.tags === 'string' ? p.tags : JSON.stringify(p.tags || []),
     p.is_favorite ? 1 : 0, p.status || 'visited', p.cover_photo_id || null,
@@ -677,16 +682,24 @@ async function upsertPlaceVisit(env: Env, v: any) {
     await env.DB.prepare('DELETE FROM place_visits WHERE id=?').bind(v.id).run()
     return { ok: true }
   }
+  // `companions` (lista) e a fonte da verdade; `companion` (singular) guarda o
+  // primeiro dela e existe para os registros antigos e para um cliente com a
+  // versao anterior continuarem coerentes — ver worker/migrations/0005.
+  const companions: string[] = Array.isArray(v.companions)
+    ? v.companions.map((c: any) => String(c)).filter(Boolean)
+    : parseJsonArray(v.companions)
+  const primary = companions[0] ?? v.companion ?? null
   await env.DB.prepare(
-    `INSERT INTO place_visits (id,place_id,date,rating,comment,companion,poa_em_dobro,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?)
+    `INSERT INTO place_visits (id,place_id,date,rating,comment,companion,companions,poa_em_dobro,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET place_id=excluded.place_id, date=excluded.date,
        rating=excluded.rating, comment=excluded.comment, companion=excluded.companion,
+       companions=excluded.companions,
        poa_em_dobro=excluded.poa_em_dobro, updated_at=excluded.updated_at
      WHERE excluded.updated_at >= place_visits.updated_at`
   ).bind(
     v.id || crypto.randomUUID(), v.place_id, v.date || nowISO(), v.rating ?? 0,
-    v.comment || '', v.companion || null, v.poa_em_dobro ? 1 : 0,
+    v.comment || '', primary, JSON.stringify(companions), v.poa_em_dobro ? 1 : 0,
     v.created_at || nowISO(), v.updated_at || nowISO()
   ).run()
   return v
@@ -728,6 +741,39 @@ async function upsertPlaceCategory(env: Env, c: any) {
     c.created_at || nowISO(), c.updated_at || nowISO()
   ).run()
   return c
+}
+
+/**
+ * Subtipo de categoria. O id vem do cliente e e DETERMINISTICO
+ * (`categoria--slug`): dois aparelhos que criam "Sushi" offline convergem para
+ * a mesma linha aqui, em vez de virarem dois subtipos identicos.
+ */
+async function upsertPlaceSubtype(env: Env, t: any) {
+  if (t?._deleted) {
+    await env.DB.prepare('DELETE FROM place_subtypes WHERE id=?').bind(t.id).run()
+    return { ok: true }
+  }
+  await env.DB.prepare(
+    `INSERT INTO place_subtypes (id,category,name,created_at,updated_at)
+     VALUES (?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET category=excluded.category, name=excluded.name,
+       updated_at=excluded.updated_at
+     WHERE excluded.updated_at >= place_subtypes.updated_at`
+  ).bind(
+    t.id, t.category || 'other', t.name || 'Sem nome',
+    t.created_at || nowISO(), t.updated_at || nowISO()
+  ).run()
+  return t
+}
+
+/** Array vindo como string JSON do cliente (ou ja como array). Nunca lanca. */
+function parseJsonArray(raw: any): string[] {
+  if (Array.isArray(raw)) return raw.map((x) => String(x)).filter(Boolean)
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)).filter(Boolean) : []
+  } catch { return [] }
 }
 
 /** Log de resposta é append-only: reenvio do outbox não pode duplicar a linha. */

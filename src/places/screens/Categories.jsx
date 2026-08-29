@@ -7,9 +7,10 @@ import { PlacesHeader } from '../components/bits.jsx'
 import Icon from '../components/Icon.jsx'
 import {
   BUILT_IN_CATEGORIES, CATEGORY_LABELS, CATEGORY_SHAPES,
-  ICON_PALETTE, COLOR_PALETTE, categoryColor
+  ICON_PALETTE, COLOR_PALETTE, categoryColor, categoryInfo
 } from '../lib/categories.js'
-import { saveCategory, deleteCategory } from '../db/places-repo.js'
+import { saveCategory, deleteCategory, saveSubtype, deleteSubtype } from '../db/places-repo.js'
+import { subtypesForCategory, subtypeId } from '../lib/subtypes.js'
 
 /**
  * Categorias.
@@ -20,14 +21,38 @@ import { saveCategory, deleteCategory } from '../db/places-repo.js'
  * ícone e cor, porque ali a escolha é da pessoa.
  */
 export function CategoriesScreen() {
-  const { customCategories, places, push, back, notify } = usePlaces()
+  const { customCategories, places, catMap, customSubtypes, push, back, notify } = usePlaces()
   const [pending, setPending] = useState(null)
+  const [pendingSub, setPendingSub] = useState(null)
+  // Qual categoria está com os subtipos abertos. Uma de cada vez: as oito
+  // padrão mais as próprias, todas expandidas, seriam ~80 linhas de subtipo
+  // numa tela cujo assunto principal são as categorias.
+  const [openSubs, setOpenSubs] = useState(null)
 
   const usage = useMemo(() => {
     const m = new Map()
     for (const p of places) m.set(p.category, (m.get(p.category) || 0) + 1)
     return m
   }, [places])
+
+  /** Quantos lugares usam cada subtipo — o número que a linha mostra e que a
+   *  confirmação de remoção precisa citar. */
+  const subUsage = useMemo(() => {
+    const m = new Map()
+    for (const p of places) if (p.subtype) m.set(p.subtype, (m.get(p.subtype) || 0) + 1)
+    return m
+  }, [places])
+
+  const subsOf = (catId) => subtypesForCategory(catId, customSubtypes || [])
+
+  const addSubtype = async (catId, name) => {
+    const id = subtypeId(catId, name)
+    if (!id) { notify('Dê um nome ao subtipo.'); return null }
+    if (subsOf(catId).some((o) => o.id === id)) { notify('Esse subtipo já existe aqui.'); return null }
+    const row = await saveSubtype({ category: catId, name })
+    if (row) notify(`Subtipo “${row.name}” criado.`)
+    return row
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
@@ -47,21 +72,38 @@ export function CategoriesScreen() {
         ) : (
           <div className="card" style={{ marginTop: 8, padding: 0 }}>
             {customCategories.map((c, i) => (
-              <div key={c.id} className="places-cat-row" data-last={i === customCategories.length - 1 ? '' : undefined}>
-                <span
-                  className="place-info-icon"
-                  style={{ background: `${c.color_light}22`, color: c.color_light }}
-                >
-                  <Icon name={c.icon} size={15} />
-                </span>
-                <span className="t-cardTitle clamp-1" style={{ flex: 1, fontSize: 14 }}>{c.name}</span>
-                <MetaLabel>{usage.get(c.id) || 0}</MetaLabel>
-                <button type="button" onClick={() => push('category-form', { id: c.id })} aria-label="Editar" className="visit-action">
-                  <Icon name="pencil" size={14} />
-                </button>
-                <button type="button" onClick={() => setPending(c)} aria-label="Remover" className="visit-action">
-                  <Icon name="trash" size={14} />
-                </button>
+              <div key={c.id}>
+                <div className="places-cat-row" data-last={i === customCategories.length - 1 && openSubs !== c.id ? '' : undefined}>
+                  <span
+                    className="place-info-icon"
+                    style={{ background: `${c.color_light}22`, color: c.color_light }}
+                  >
+                    <Icon name={c.icon} size={15} />
+                  </span>
+                  <span className="t-cardTitle clamp-1" style={{ flex: 1, fontSize: 14 }}>{c.name}</span>
+                  <MetaLabel>{usage.get(c.id) || 0}</MetaLabel>
+                  <SubsToggle
+                    count={subsOf(c.id).length}
+                    open={openSubs === c.id}
+                    onClick={() => setOpenSubs(openSubs === c.id ? null : c.id)}
+                  />
+                  <button type="button" onClick={() => push('category-form', { id: c.id })} aria-label="Editar" className="visit-action">
+                    <Icon name="pencil" size={14} />
+                  </button>
+                  <button type="button" onClick={() => setPending(c)} aria-label="Remover" className="visit-action">
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+                {openSubs === c.id && (
+                  <SubtypePanel
+                    categoryId={c.id}
+                    subs={subsOf(c.id)}
+                    usage={subUsage}
+                    onAdd={(n) => addSubtype(c.id, n)}
+                    onRemove={setPendingSub}
+                    onRename={saveSubtype}
+                  />
+                )}
               </div>
             ))}
           </div>
@@ -70,15 +112,37 @@ export function CategoriesScreen() {
         <div style={{ marginTop: 'var(--space-lg)' }}><MetaLabel>Padrão</MetaLabel></div>
         <div className="card" style={{ marginTop: 8, padding: 0 }}>
           {BUILT_IN_CATEGORIES.map((id, i) => (
-            <div key={id} className="places-cat-row" data-last={i === BUILT_IN_CATEGORIES.length - 1 ? '' : undefined}>
-              <span className="place-info-icon"><CategoryGlyph shape={CATEGORY_SHAPES[id]} size={15} /></span>
-              <span className="t-cardTitle clamp-1" style={{ flex: 1, fontSize: 14 }}>{CATEGORY_LABELS[id]}</span>
-              <MetaLabel>{usage.get(id) || 0}</MetaLabel>
+            <div key={id}>
+              <div className="places-cat-row" data-last={i === BUILT_IN_CATEGORIES.length - 1 && openSubs !== id ? '' : undefined}>
+                <span className="place-info-icon"><CategoryGlyph shape={CATEGORY_SHAPES[id]} size={15} /></span>
+                <span className="t-cardTitle clamp-1" style={{ flex: 1, fontSize: 14 }}>{CATEGORY_LABELS[id]}</span>
+                <MetaLabel>{usage.get(id) || 0}</MetaLabel>
+                {/* As oito padrão não são editáveis, mas os SUBTIPOS delas são:
+                    a forma da categoria é identidade, "sushi" dentro de
+                    restaurante é vocabulário de quem usa o app. */}
+                <SubsToggle
+                  count={subsOf(id).length}
+                  open={openSubs === id}
+                  onClick={() => setOpenSubs(openSubs === id ? null : id)}
+                />
+              </div>
+              {openSubs === id && (
+                <SubtypePanel
+                  categoryId={id}
+                  subs={subsOf(id)}
+                  usage={subUsage}
+                  onAdd={(n) => addSubtype(id, n)}
+                  onRemove={setPendingSub}
+                  onRename={saveSubtype}
+                />
+              )}
             </div>
           ))}
         </div>
         <p className="t-body tsec" style={{ fontSize: 13, marginTop: 'var(--space-sm)' }}>
           As oito padrão se distinguem por forma, não por cor — é a mesma regra dos cursos no Atlas Estudos.
+          Os <strong>subtipos</strong> de qualquer categoria (sushi, confeitaria, cervejaria…) você cria e
+          remove aqui, pelo botão de etiqueta em cada linha.
         </p>
 
         <Sheet open={!!pending} onClose={() => setPending(null)} title={`Remover "${pending?.name || ''}"?`}>
@@ -95,7 +159,138 @@ export function CategoriesScreen() {
             </PressableScale>
           </div>
         </Sheet>
+
+        <Sheet open={!!pendingSub} onClose={() => setPendingSub(null)} title={`Remover “${pendingSub?.name || ''}”?`}>
+          <p className="t-body tsec" style={{ marginTop: 0 }}>
+            {(subUsage.get(pendingSub?.id) || 0) === 0
+              ? 'Nenhum lugar usa este subtipo.'
+              : `Os ${subUsage.get(pendingSub?.id)} lugares que o usam continuam no atlas — eles apenas deixam de aparecer neste filtro.`}
+            {pendingSub && !pendingSub.isCustom && ' Ele é uma sugestão embutida: some da lista, mas volta a ser oferecido numa versão futura do app.'}
+          </p>
+          <div style={{ display: 'flex', gap: 8, marginTop: 'var(--space-lg)' }}>
+            <PressableScale onClick={() => setPendingSub(null)} className="btn btn-ghost" style={{ flex: 1 }}>Cancelar</PressableScale>
+            <PressableScale
+              onClick={async () => { await deleteSubtype(pendingSub.id); setPendingSub(null); notify('Subtipo removido.') }}
+              className="btn btn-primary" style={{ flex: 1 }}
+            >
+              Remover
+            </PressableScale>
+          </div>
+        </Sheet>
       </ScrollArea>
+    </div>
+  )
+}
+
+/** Botão que abre/fecha os subtipos de uma categoria, com quantos são. */
+function SubsToggle({ count, open, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={open}
+      aria-label={open ? 'Fechar subtipos' : 'Ver subtipos'}
+      className="visit-action"
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: open ? 'var(--text)' : undefined }}
+    >
+      <Icon name="tag" size={14} />
+      <span className="t-microLabel">{count}</span>
+    </button>
+  )
+}
+
+/**
+ * Subtipos de UMA categoria: listar, criar, renomear e remover.
+ *
+ * As sugestões embutidas aparecem junto com as criadas à mão e se comportam
+ * igual — renomear "Sushi" grava uma linha própria com o mesmo id
+ * determinístico, então a mudança pega nos lugares que já apontavam para ele
+ * em vez de deixá-los órfãos.
+ */
+function SubtypePanel({ categoryId, subs, usage, onAdd, onRemove, onRename }) {
+  const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState(null)
+  const [editName, setEditName] = useState('')
+
+  const submit = async () => {
+    const name = draft.trim()
+    if (!name) return
+    const row = await onAdd(name)
+    if (row) setDraft('')
+  }
+
+  const commitRename = async () => {
+    const name = editName.trim()
+    // O id é derivado do NOME. Renomear de verdade (e não só trocar o rótulo)
+    // criaria um id novo e desgarraria os lugares — por isso só o rótulo muda,
+    // mantendo o id da linha original.
+    if (name && name !== editing.name) await onRename({ id: editing.id, category: categoryId, name })
+    setEditing(null)
+  }
+
+  return (
+    <div className="places-sub-panel">
+      {subs.length === 0 && (
+        <div style={{ padding: '2px 0 8px' }}>
+          <MetaLabel>Nenhum subtipo nesta categoria</MetaLabel>
+        </div>
+      )}
+
+      {subs.map((o) => (
+        <div key={o.id} className="places-sub-row">
+          {editing?.id === o.id ? (
+            <>
+              <input
+                autoFocus
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); commitRename() }
+                  if (e.key === 'Escape') setEditing(null)
+                }}
+                style={{ ...inputStyle, flex: 1, padding: '6px 9px', fontSize: 13 }}
+              />
+              <button type="button" onClick={commitRename} aria-label="Salvar" className="visit-action">
+                <Icon name="check" size={14} />
+              </button>
+              <button type="button" onClick={() => setEditing(null)} aria-label="Cancelar" className="visit-action">
+                <Icon name="close" size={14} />
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="t-label clamp-1" style={{ flex: 1, minWidth: 0, fontSize: 13 }}>{o.name}</span>
+              {!o.isCustom && <MetaLabel micro>SUGESTÃO</MetaLabel>}
+              <MetaLabel>{usage.get(o.id) || 0}</MetaLabel>
+              <button
+                type="button" className="visit-action" aria-label={`Renomear ${o.name}`}
+                onClick={() => { setEditing(o); setEditName(o.name) }}
+              >
+                <Icon name="pencil" size={13} />
+              </button>
+              <button
+                type="button" className="visit-action" aria-label={`Remover ${o.name}`}
+                onClick={() => onRemove(o)}
+              >
+                <Icon name="trash" size={13} />
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+
+      <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit() } }}
+          placeholder="Novo subtipo…"
+          style={{ ...inputStyle, flex: 1, padding: '8px 10px', fontSize: 13 }}
+        />
+        <PressableScale onClick={submit} className="btn btn-ghost" style={{ flexShrink: 0, padding: '8px 14px' }}>
+          <Icon name="plus" size={13} /> Adicionar
+        </PressableScale>
+      </div>
     </div>
   )
 }

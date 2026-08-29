@@ -97,7 +97,50 @@ input, textarea, select { font-family: inherit; color: inherit; }
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
+
+  /* Respiro POR PADRAO.
+     O `.card` nao tinha padding nenhum, e os dois apps lidaram com isso de
+     formas opostas: no Estudos todo cartao repetia `padding: var(--space-md)`
+     no `style`; no Lugares, 22 cartoes simplesmente nao repetiam — e o
+     conteudo encostava na borda (era a "borda colada demais" de Mais, de
+     Estatisticas, de Listas e da ficha do lugar).
+     Quem precisa de zero (lista de linhas com divisoria) sobrescreve — ver
+     `.card.places-menu` em places.css. */
+  padding: var(--space-md);
 }
+
+/* Cartao que e CONTAINER de linhas: as linhas e que tem o respiro, senao ele
+   apareceria duas vezes e a divisoria nao chegaria ate a borda. */
+.card.is-rows { padding: 0; }
+
+/* ---------- Seções rotuladas (rótulo mono + bloco) ----------
+   O ritmo vertical destas telas era decidido caso a caso, no `style` de cada
+   cartão: um vinha com `margin: 8px 0 var(--space-sm)`, o seguinte com
+   `0 0 var(--space-lg)`, o último com `8px 0 0`. Como o rótulo é um `<span>`
+   solto, sem margem própria, ele encostava no cartão de cima enquanto o de
+   baixo respirava — daí a impressão de blocos "colados demais" e desalinhados.
+
+   `.section` resolve pela estrutura: o espaço ANTES pertence à seção, o espaço
+   DEPOIS do rótulo é sempre o mesmo, e o último bloco não fica grudado na borda
+   inferior da rolagem. Cartão nenhum precisa mais carregar margem no `style`. */
+.section { margin-top: var(--space-xl); }
+.section:first-child { margin-top: 0; }
+.section > .section-label { display: block; margin-bottom: var(--space-xs); }
+.section > .section-body { margin: 0; }
+/* Espaço final: sem isto o último cartão encosta no fim da área de rolagem. */
+.section:last-child { margin-bottom: var(--space-lg); }
+
+/* Coluna de blocos com respiro uniforme (dentro de uma seção). */
+.stack { display: flex; flex-direction: column; gap: var(--space-sm); }
+.stack-md { display: flex; flex-direction: column; gap: var(--space-md); }
+
+/* Texto explicativo de uma seção: largura de leitura, não largura do cartão.
+   Num monitor largo, um parágrafo de 1100px é uma linha que ninguém termina. */
+.section-note { max-width: 68ch; margin: 0 0 var(--space-md); }
+.section-note:last-child { margin-bottom: 0; }
+
+/* Cartão com respiro interno padrão — o valor que 90% deles repetia à mão. */
+.card-pad { padding: var(--space-md); }
 
 /* ---------- Botões ---------- */
 .btn {
@@ -168,6 +211,17 @@ input, textarea, select { font-family: inherit; color: inherit; }
     border-bottom: 1px solid var(--border);
     background: color-mix(in srgb, var(--surface) 92%, transparent);
     backdrop-filter: blur(12px);
+
+    /* POSICIONADO E ACIMA DO CONTEÚDO — não é enfeite.
+       O `backdrop-filter` acima faz da barra um stacking context E o bloco de
+       contenção dos seus filhos absolutos. Sem `position`/`z-index` próprios,
+       ela era pintada como um bloco em fluxo e o `.app-main` (que é
+       `position: relative` e vem depois no DOM) cobria tudo que saísse dela:
+       o menu de troca de app ABRIA, com o tamanho certo, e recebia zero
+       cliques porque o conteúdo estava por cima. Era isto que impedia trocar
+       de sistema pela barra superior no desktop. */
+    position: relative;
+    z-index: 30;
   }
 }
 
@@ -181,17 +235,54 @@ input, textarea, select { font-family: inherit; color: inherit; }
   .fab { right: var(--space-xl); bottom: var(--space-xl); width: 60px; height: 60px; }
 }
 
-/* Cabeçalho e área de rolagem com largura de leitura confortável no desktop */
+/* ---------- Coluna de conteúdo ----------
+   `--content-max` é a largura máxima em que o conteúdo de uma tela pode viver.
+   Ela cresce por faixa (telefone → tablet → desktop → monitor grande) e é usada
+   por TODAS as faixas horizontais de uma tela: o cabeçalho, a área de rolagem e
+   as barras de filtro de Lugares. Precisa ser a mesma em todas, senão o título
+   fica alinhado à esquerda enquanto os cartões estão centralizados — que é pior
+   do que os dois esticados.
+
+   Sem isso, `.scroll-inner` existia no JSX mas não tinha CSS nenhum: numa janela
+   de 1440px o conteúdo media 1376px de ponta a ponta, e num monitor ultrawide a
+   linha de texto ficava impossível de acompanhar. */
+/* `--gutter` é a distância do conteúdo até a borda da tela. Existe como token
+   porque QUATRO arquivos precisam do mesmo número — o cabeçalho, a área de
+   rolagem e as faixas de filtro de Lugares. Enquanto era um `var(--space-*)`
+   escolhido em cada regra, bastava uma faixa mudar de degrau para os chips
+   começarem em 32px e os cartões em 48px na mesma tela. */
+:root { --content-max: none; --gutter: var(--space-lg); }
+
 .screen-header {
-  padding: calc(env(safe-area-inset-top) + var(--space-lg)) var(--space-lg) var(--space-sm);
+  padding: calc(env(safe-area-inset-top) + var(--space-lg)) var(--gutter) var(--space-sm);
 }
 .head-inner {
   display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-md);
+  width: 100%; max-width: var(--content-max); margin-inline: auto;
 }
 .scroll-area {
   flex: 1; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
-  padding: var(--space-lg);
+  padding: var(--space-lg) var(--gutter);
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+.scroll-inner {
+  width: 100%; max-width: var(--content-max); margin-inline: auto;
+  /* Impede o "grid blowout" quando a coluna vira container de grade. */
+  min-width: 0;
+}
+
+/* ---------- Tablet (600–899px) ----------
+   Esta faixa não existia. Um iPad de 820px caía no shell do telefone
+   (`max-width: 480px`), o que dava uma coluna estreita com 170px de vazio de
+   cada lado — mais espaço morto do que conteúdo. Aqui o app passa a ocupar a
+   janela, mas MANTÉM as abas de baixo: é um aparelho de toque, e a trilha
+   lateral só entra quando há cursor e largura de sobra (900px+). */
+@media (min-width: 600px) {
+  :root { --content-max: 720px; --gutter: var(--space-xl); }
+  .app-shell { max-width: none; }
+  /* Com largura de tablet cabem duas colunas de metas e de cartões pequenos. */
+  .goal-row { flex-wrap: wrap; overflow-x: visible; }
+  .goal-row > .card { flex: 0 0 auto; }
 }
 
 /* Home (Direção 2 · Painel): coluna única no telefone; 2 colunas no desktop.
@@ -287,8 +378,12 @@ input, textarea, select { font-family: inherit; color: inherit; }
 .goal-row { display: flex; gap: var(--space-md); overflow-x: auto; padding-bottom: 4px; }
 
 @media (min-width: 900px) {
-  /* Layout fluido: o app ocupa toda a largura da janela; nada de largura fixa.
-     A trilha lateral tem largura própria e o conteúdo preenche o resto. */
+  /* A coluna cresce bem além da largura de leitura porque, a partir daqui, o
+     espaço deixa de ser preenchido por LINHAS MAIS LONGAS e passa a ser
+     preenchido por MAIS COLUNAS: `.col-flow` reparte as seções em duas, e as
+     listas de lugares viram grade. Esticar um parágrafo até 1900px seria pior
+     do que a margem; repartir o mesmo conteúdo em colunas não é. */
+  :root { --content-max: 1180px; }
   .app-shell {
     max-width: none; width: 100%;
     height: 100vh; height: 100dvh;
@@ -302,8 +397,8 @@ input, textarea, select { font-family: inherit; color: inherit; }
     background: var(--bg);
   }
   .app-shell.nav-side .app-main { border-left: 1px solid var(--border); }
-  .screen-header { padding: var(--space-xl) var(--space-xl) var(--space-md); }
-  .scroll-area { padding: var(--space-md) var(--space-xl) var(--space-xxl); }
+  .screen-header { padding: var(--space-xl) var(--gutter) var(--space-md); }
+  .scroll-area { padding: var(--space-md) var(--gutter) var(--space-xxl); }
   /* Home: 2 colunas — ação/semana/recentes à esquerda; "Seu ritmo" à direita. */
   .dash-grid {
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -318,10 +413,42 @@ input, textarea, select { font-family: inherit; color: inherit; }
   .goal-row > .card { flex: 0 0 auto; }
 }
 
-/* Telas muito largas: dá um respiro maior nas laterais, mas sem travar largura. */
+/* ---------- Conteúdo em duas colunas (telas de ajustes/listas densas) ----------
+   Numa janela larga, uma pilha de cartões independentes deixava metade do
+   monitor vazia. Multi-coluna resolve sem esticar nada: cada cartão mantém a
+   largura confortável e o que preenche o espaço é MAIS CONTEÚDO visível.
+   Só entra a partir de 1100px — abaixo disso, duas colunas ficariam estreitas
+   demais e seria uma troca ruim. */
+@media (min-width: 1100px) {
+  .col-flow {
+    columns: 2;
+    column-gap: var(--space-xl);
+  }
+}
 @media (min-width: 1600px) {
-  .scroll-area { padding-left: var(--space-xxl); padding-right: var(--space-xxl); }
-  .screen-header { padding-left: var(--space-xxl); padding-right: var(--space-xxl); }
+  /* Numa janela muito larga, duas colunas voltariam a ser duas colunas LARGAS.
+     Três mantém cada cartão na largura confortável e é o que permite soltar de
+     vez o teto de `--content-max` abaixo. */
+  .col-flow { columns: 3; }
+}
+@media (min-width: 1100px) {
+  /* Um cartão partido entre o fim de uma coluna e o início da outra é ilegível. */
+  .col-flow > * { break-inside: avoid; }
+  /* Dentro do fluxo o respiro vai EMBAIXO: com margem no topo, o primeiro item
+     da segunda coluna desceria sozinho e as duas colunas começariam
+     desalinhadas. */
+  .col-flow > .section { margin-top: 0; margin-bottom: var(--space-xl); }
+  .col-flow > .section:last-child { margin-bottom: 0; }
+}
+
+/* Telas largas: o teto CAI.
+   A partir daqui todo conteúdo denso já reflui sozinho — as seções em três
+   colunas (`.col-flow`), as listas de lugares em grade — então limitar a
+   largura pararia de proteger a leitura e passaria a ser só margem morta dos
+   dois lados. O que ainda precisa de linha curta se protege sozinho:
+   `.section-note` tem `max-width: 68ch`. */
+@media (min-width: 1400px) {
+  :root { --content-max: none; --gutter: var(--space-xxl); }
 }
 
 /* ---------- Hover/interação (só em dispositivos com cursor) ---------- */

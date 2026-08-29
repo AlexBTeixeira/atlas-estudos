@@ -7,6 +7,8 @@ import { PlacesHeader, Chips, Toggle } from '../components/bits.jsx'
 import PlaceCard from '../components/PlaceCard.jsx'
 import Icon from '../components/Icon.jsx'
 import { categoryInfo } from '../lib/categories.js'
+import { COMPANIONS, placeVisitedWith, companionCounts } from '../lib/companions.js'
+import { subtypesForCategory, subtypesInUse } from '../lib/subtypes.js'
 import { haversineDistance, coordsOf } from '../lib/distance.js'
 import { toggleFavorite } from '../db/places-repo.js'
 
@@ -21,9 +23,11 @@ const SORTS = [
 const NEARBY_KM = 5
 
 export default function Explore() {
-  const { places, catMap, isDark, push, ready, userLocation, requestLocation } = usePlaces()
+  const { places, catMap, isDark, push, ready, userLocation, requestLocation, customSubtypes, subtypeMap } = usePlaces()
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('todos')
+  const [subtype, setSubtype] = useState('todos')
+  const [companion, setCompanion] = useState(null)
   const [sortBy, setSortBy] = useState('recent')
   const [status, setStatus] = useState('all')
   const [minRating, setMinRating] = useState(0)
@@ -45,6 +49,11 @@ export default function Explore() {
       )
     }
     if (category !== 'todos') out = out.filter((p) => p.category === category)
+    if (subtype !== 'todos') out = out.filter((p) => p.subtype === subtype)
+    // O filtro é do LUGAR, mas o dado é da VISITA: "com quem já fui aqui".
+    // É o que responde "restaurantes onde já fui com a namorada" sem exigir
+    // que nenhum lugar seja etiquetado à mão.
+    if (companion) out = out.filter((p) => placeVisitedWith(p, companion))
     if (minRating > 0) out = out.filter((p) => p.rating >= minRating)
     if (nearbyOnly && userLocation) {
       out = out.filter((p) => {
@@ -59,7 +68,7 @@ export default function Explore() {
       default: out.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
     }
     return out
-  }, [places, search, category, sortBy, status, minRating, nearbyOnly, userLocation, favoritesOnly])
+  }, [places, search, category, subtype, companion, sortBy, status, minRating, nearbyOnly, userLocation, favoritesOnly])
 
   const visitedCount = places.filter((p) => p.status === 'visited').length
   const totalVisits = places.reduce((s, p) => s + p.visits.length, 0)
@@ -75,7 +84,23 @@ export default function Explore() {
     ]
   }, [catMap, places])
 
-  const hasFilters = search || category !== 'todos' || minRating > 0 || nearbyOnly || favoritesOnly || status !== 'all'
+  /**
+   * Subtipos oferecidos: os da categoria escolhida; sem categoria, só os que
+   * algum lugar realmente usa. Listar as ~70 sugestões embutidas de uma vez
+   * seria uma tira de filtros em que quase todo item dá zero.
+   */
+  const subtypeOptions = useMemo(() => {
+    if (category !== 'todos') {
+      const used = new Set(places.filter((p) => p.category === category).map((p) => p.subtype))
+      return subtypesForCategory(category, customSubtypes || []).filter((o) => used.has(o.id))
+    }
+    return subtypesInUse(places, subtypeMap)
+  }, [category, places, customSubtypes, subtypeMap])
+
+  const compCounts = useMemo(() => companionCounts(places), [places])
+
+  const hasFilters = search || category !== 'todos' || subtype !== 'todos' || companion ||
+    minRating > 0 || nearbyOnly || favoritesOnly || status !== 'all'
 
   const toggleNearby = async () => {
     if (nearbyOnly) return setNearbyOnly(false)
@@ -106,7 +131,7 @@ export default function Explore() {
         }
       />
 
-      <div style={{ padding: '0 var(--space-lg) var(--space-sm)' }}>
+      <div className="places-searchbar">
         <div className="places-search">
           <Icon name="search" size={14} style={{ color: 'var(--text-secondary)' }} />
           <input
@@ -123,7 +148,12 @@ export default function Explore() {
         </div>
       </div>
 
-      <Chips options={categoryOptions} activeId={category} onChange={setCategory} isDark={isDark} />
+      <Chips
+        options={categoryOptions}
+        activeId={category}
+        onChange={(id) => { setCategory(id); setSubtype('todos') }}
+        isDark={isDark}
+      />
 
       {showFilters && (
         <div className="places-filters">
@@ -143,6 +173,41 @@ export default function Explore() {
               ))}
             </div>
           </div>
+          {/* Com quem já fui — o filtro que a lista de visitas sempre teve o dado
+              para responder e nenhuma tela perguntava. */}
+          <div>
+            <MetaLabel>Com quem já fui</MetaLabel>
+            <div className="places-filter-row">
+              <Toggle active={!companion} label="Qualquer" onClick={() => setCompanion(null)} />
+              {COMPANIONS.filter((c) => compCounts.get(c.v)).map((c) => (
+                <Toggle
+                  key={c.v}
+                  active={companion === c.v}
+                  icon={c.icon}
+                  label={`${c.label} (${compCounts.get(c.v)})`}
+                  onClick={() => setCompanion(companion === c.v ? null : c.v)}
+                />
+              ))}
+            </div>
+          </div>
+
+          {subtypeOptions.length > 0 && (
+            <div>
+              <MetaLabel>Subtipo</MetaLabel>
+              <div className="places-filter-row">
+                <Toggle active={subtype === 'todos'} label="Todos" onClick={() => setSubtype('todos')} />
+                {subtypeOptions.map((o) => (
+                  <Toggle
+                    key={o.id}
+                    active={subtype === o.id}
+                    label={o.count ? `${o.name} (${o.count})` : o.name}
+                    onClick={() => setSubtype(subtype === o.id ? 'todos' : o.id)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="places-filter-row">
             <Toggle active={favoritesOnly} label="Favoritos" icon="heart" onClick={() => setFavoritesOnly((f) => !f)} />
             <Toggle active={nearbyOnly} label={`Perto (${NEARBY_KM} km)`} icon="crosshair" onClick={toggleNearby} />
@@ -192,12 +257,13 @@ export default function Explore() {
             onCta={() => push('place-form')}
           />
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: view === 'compact' ? 4 : 8 }}>
+          <div className="places-list" data-view={view}>
             {filtered.map((p) => (
               <PlaceCard
                 key={p.id}
                 place={p}
                 catMap={catMap}
+                subtypeMap={subtypeMap}
                 isDark={isDark}
                 variant={view}
                 onOpen={() => push('place', { id: p.id })}

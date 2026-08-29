@@ -22,6 +22,8 @@ const P = {
   trash: <><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" /><path d="M10 11v6M14 11v6" /></>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
   share: <><circle cx="18" cy="5.5" r="2.5" /><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="18.5" r="2.5" /><path d="M8.2 10.8l7.6-4M8.2 13.2l7.6 4" /></>,
+  // Etiqueta — os SUBTIPOS de uma categoria (sushi dentro de restaurante).
+  tag: <><path d="M3 3.5h7.2L21 14.3a2 2 0 0 1 0 2.8l-3.9 3.9a2 2 0 0 1-2.8 0L3.5 10.2z" /><circle cx="7.6" cy="7.6" r="1.3" /></>,
   filter: <path d="M4 6h16M7 12h10M10 18h4" />,
   sliders: <><path d="M4 8h10M18 8h2M4 16h4M12 16h8" /><circle cx="16" cy="8" r="2" /><circle cx="10" cy="16" r="2" /></>,
   list: <><path d="M8 7h12M8 12h12M8 17h12" /><circle cx="4.5" cy="7" r="1" /><circle cx="4.5" cy="12" r="1" /><circle cx="4.5" cy="17" r="1" /></>,

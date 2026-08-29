@@ -22,7 +22,44 @@ export const setAppToken = (token) => {
     if (token) localStorage.setItem(TOKEN_KEY, token)
     else localStorage.removeItem(TOKEN_KEY)
   } catch {}
+  syncTokenCookie()
 }
+
+/**
+ * Espelha o token num cookie `atlas_token`.
+ *
+ * O `fetch` daqui manda `Authorization: Bearer`, mas uma TAG `<img>` não manda
+ * cabeçalho nenhum — e a foto de um lugar é exatamente isso:
+ * `<img src="/api/places/photos/:id">`. Com o `APP_ACCESS_TOKEN` configurado, o
+ * Worker respondia 401 a toda foto que não estivesse em blob local, o que fazia
+ * as miniaturas sumirem e dava a impressão de que as fotos não sincronizavam —
+ * mesmo com os bytes já no R2.
+ *
+ * O Worker JÁ aceitava este cookie (`authorized()` em worker/src/index.ts); só
+ * não havia ninguém do lado do cliente para escrevê-lo.
+ *
+ * Não é chave de terceiros (§2): é o token de acesso ao PRÓPRIO app, o mesmo
+ * que já vive no localStorage deste dispositivo. `SameSite=Lax` impede que ele
+ * viaje em requisição disparada por outro site; `Secure` entra em HTTPS (em
+ * `localhost` o navegador rejeitaria o cookie com `Secure`).
+ */
+export function syncTokenCookie() {
+  if (typeof document === 'undefined') return
+  const token = getAppToken()
+  const secure = location.protocol === 'https:' ? '; Secure' : ''
+  if (!token) {
+    document.cookie = `${TOKEN_KEY}=; Path=/; Max-Age=0; SameSite=Lax${secure}`
+    return
+  }
+  // 1 ano: o token é fixo e renová-lo a cada boot mantém o cookie vivo enquanto
+  // o app for aberto de vez em quando.
+  document.cookie =
+    `${TOKEN_KEY}=${encodeURIComponent(token)}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`
+}
+
+// Escreve o cookie já na carga do módulo: a primeira tela pode pedir fotos antes
+// de qualquer chamada de API acontecer.
+syncTokenCookie()
 
 // Sinaliza ao app o estado de autorização (banner em Configurações). Só dispara na transição.
 let lastUnauthorized = false
@@ -186,7 +223,7 @@ const COALESCE = new Set([
   'note:upsert', 'course:upsert', 'goal:upsert', 'task:upsert',
   'session:upsert', 'review_item:upsert',
   'place:upsert', 'place_visit:upsert', 'place_photo:upsert',
-  'place_list:upsert', 'place_category:upsert'
+  'place_list:upsert', 'place_category:upsert', 'place_subtype:upsert'
 ])
 
 export async function enqueue(entity, op, payload, ref_id) {
@@ -272,7 +309,8 @@ const ENTITY_LABEL = {
   note: 'Nota', course: 'Curso', goal: 'Meta', task: 'Tarefa',
   session: 'Sessão', review_item: 'Revisão', review_log: 'Resposta',
   place: 'Lugar', place_visit: 'Visita', place_photo: 'Foto',
-  place_list: 'Lista', place_category: 'Categoria', place_achievement: 'Conquista'
+  place_list: 'Lista', place_category: 'Categoria', place_subtype: 'Subtipo',
+  place_achievement: 'Conquista'
 }
 
 /**
@@ -335,6 +373,7 @@ const OUTBOX_ROUTES = {
   'place_photo:upsert': '/places/photos/meta',
   'place_list:upsert': '/places/lists',
   'place_category:upsert': '/places/categories',
+  'place_subtype:upsert': '/places/subtypes',
   'place_achievement:upsert': '/places/achievements',
   'session:upsert': '/sessions/sync',
   'session:delete': { method: 'DELETE', path: (item) => `/sessions/${item.ref_id}` }

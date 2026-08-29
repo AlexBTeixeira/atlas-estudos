@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ScrollArea, PressableScale, MetaLabel, Field, inputStyle } from '../../components/primitives.jsx'
 import { usePlaces, useAllTags } from '../state.jsx'
-import { PlacesHeader, StarRating, TagInput, PhotoPicker, CategoryMark } from '../components/bits.jsx'
+import { PlacesHeader, StarRating, TagInput, PhotoPicker, CategoryMark, SubtypePicker } from '../components/bits.jsx'
 import Icon from '../components/Icon.jsx'
 import { categoryInfo } from '../lib/categories.js'
-import { savePlace, deletePhotoRow, setCoverPhoto } from '../db/places-repo.js'
+import { savePlace, deletePhotoRow, setCoverPhoto, saveSubtype } from '../db/places-repo.js'
+import { subtypesForCategory } from '../lib/subtypes.js'
 import { addPhotos, addPhotoFromUrl } from '../lib/photos.js'
 import { api } from '../../api/client.js'
 
@@ -15,12 +16,13 @@ import { api } from '../../api/client.js'
  * cópias era como o "cover" acabou funcionando diferente em cada uma.
  */
 export default function PlaceForm({ id, prefill }) {
-  const { places, catMap, isDark, back, push, notify, userLocation, requestLocation } = usePlaces()
+  const { places, catMap, isDark, back, push, notify, userLocation, requestLocation, customSubtypes } = usePlaces()
   const editing = places.find((p) => p.id === id)
   const allTags = useAllTags(places)
 
   const [name, setName] = useState('')
   const [category, setCategory] = useState('restaurant')
+  const [subtype, setSubtype] = useState('')
   const [address, setAddress] = useState('')
   const [notes, setNotes] = useState('')
   const [tags, setTags] = useState([])
@@ -45,6 +47,7 @@ export default function PlaceForm({ id, prefill }) {
     if (editing) {
       setName(editing.name)
       setCategory(editing.category)
+      setSubtype(editing.subtype || '')
       setAddress(editing.address || '')
       setNotes(editing.notes || '')
       setTags(editing.tags || [])
@@ -80,6 +83,32 @@ export default function PlaceForm({ id, prefill }) {
   }
 
   const categoryIds = Object.keys(catMap)
+
+  // Subtipos da categoria escolhida (sugestoes embutidas + criados a mao).
+  const subtypeOptions = useMemo(
+    () => subtypesForCategory(category, customSubtypes || []),
+    [category, customSubtypes]
+  )
+
+  /**
+   * Trocar de categoria LIMPA o subtipo, a menos que ele exista na nova.
+   * "Confeitaria" pendurado num parque nao descreve nada, e o rotulo ficaria na
+   * ficha do lugar sem nenhuma tela de onde remove-lo.
+   */
+  const changeCategory = (nextId) => {
+    setCategory(nextId)
+    setSubtype((current) => {
+      if (!current) return ''
+      const keeps = subtypesForCategory(nextId, customSubtypes || []).some((o) => o.id === current)
+      return keeps ? current : ''
+    })
+  }
+
+  const createSubtype = async (name) => {
+    const row = await saveSubtype({ category, name })
+    if (!row) notify('Dê um nome ao subtipo.')
+    return row
+  }
 
   const handleAddPhotos = async (files) => {
     setPhotoBusy(true)
@@ -125,7 +154,7 @@ export default function PlaceForm({ id, prefill }) {
       }
       await savePlace({
         id: targetId,
-        name, category, address, notes, tags,
+        name, category, subtype, address, notes, tags,
         rating: status === 'wishlist' ? 0 : rating,
         status,
         lat: finalCoords?.latitude ?? null,
@@ -217,7 +246,7 @@ export default function PlaceForm({ id, prefill }) {
               return (
                 <PressableScale
                   key={catId}
-                  onClick={() => setCategory(catId)}
+                  onClick={() => changeCategory(catId)}
                   aria-pressed={active}
                   style={{
                     display: 'inline-flex', alignItems: 'center', gap: 6,
@@ -234,6 +263,22 @@ export default function PlaceForm({ id, prefill }) {
               )
             })}
           </div>
+        </div>
+
+        {/* Subtipo — o segundo nível da categoria (sushi, confeitaria, cervejaria).
+            "Restaurante" responde pouco quando há sessenta deles; o que se
+            procura depois é o tipo de cozinha. Criar um novo acontece aqui
+            mesmo: mandar a pessoa a outra tela para registrar "Doceria"
+            garantiria que o campo nunca fosse usado. */}
+        <div style={{ marginTop: 'var(--space-lg)' }}>
+          <MetaLabel>Subtipo (opcional)</MetaLabel>
+          <SubtypePicker
+            options={subtypeOptions}
+            value={subtype}
+            onChange={setSubtype}
+            onCreate={createSubtype}
+            categoryLabel={categoryInfo(catMap, category).label}
+          />
         </div>
 
         <Field label="Endereço" style={{ marginTop: 'var(--space-lg)' }}>

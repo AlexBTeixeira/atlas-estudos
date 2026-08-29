@@ -29,11 +29,15 @@ npm run db:migrate3      # aplica worker/migrations/0003_review.sql (revisão es
 npm run db:migrate3:remote# idem no D1 remoto — idempotente
 npm run db:migrate4      # aplica worker/migrations/0004_places.sql (app Lugares) — D1 local
 npm run db:migrate4:remote# idem no D1 remoto — idempotente
+npm run db:migrate5      # 0005: companions[], subtype, city, place_subtypes — D1 local
+npm run db:migrate5:remote# idem no D1 remoto — NÃO idempotente (ver abaixo), rode UMA vez
 npm run db:reset         # DESTRUTIVO: roda scripts/reset-db.sql no D1 local (apaga dados)
 npm run db:reset:remote  # DESTRUTIVO: idem no D1 remoto
 ```
 
 Migrações: `worker/schema.sql` só cria tabelas novas (`CREATE TABLE IF NOT EXISTS`), não altera tabelas existentes. Para bancos já criados, rode os arquivos de `worker/migrations/` (ex.: `0001` campos extra de curso; `0002` tabela `tasks`/Agenda; `0003` tabelas `review_items`/`review_logs` da Revisão; `0004` tabelas `place*` do app Lugares — todas idempotentes). Em banco novo, `db:init` já traz tudo.
+
+`0005` é a exceção: ela usa `ALTER TABLE ADD COLUMN`, que o SQLite não tem em versão `IF NOT EXISTS`. Rodar duas vezes devolve `duplicate column name` — o que significa só que ela já foi aplicada, sem nenhuma perda de dado. Ela é puramente aditiva (três colunas com DEFAULT e uma tabela nova); nada é apagado nem convertido. **Rode `db:migrate5:remote` ANTES de `worker:deploy`**: o Worker novo grava `subtype`/`city`/`companions`, e num banco sem essas colunas todo upsert de lugar e de visita passaria a ser recusado.
 
 **Fotos de Lugares exigem um bucket R2** (binding `PHOTOS` em `worker/wrangler.toml`), criado uma vez com `wrangler r2 bucket create atlas-fotos`. Sem ele, todo o resto de Lugares funciona e as fotos ficam só no IndexedDB local (o upload falha e a linha continua marcada como pendente, sem perder nada).
 
@@ -131,6 +135,31 @@ Porte do MyPlaces nativo. **Nenhuma funcionalidade foi perdida**; o que mudou de
 **Segurança:** a chave do Google Maps era lida do `app.json` embutido no APK — qualquer pessoa com o arquivo tinha a chave. Agora é o Worker Secret `GOOGLE_MAPS_API_KEY` e o cliente só conhece `/api/places/google-search` e `/api/places/google-photo`. A URL da foto do Google carrega a chave, por isso os bytes passam pelo Worker e as fotos escolhidas são COPIADAS para o acervo, em vez de linkadas.
 
 **Sincronização de Lugares:** mesmo local-first do resto — `place`, `place_visit`, `place_photo` (só o tombstone de exclusão), `place_list`, `place_category`, `place_achievement` no outbox; descida por `GET /api/places/bundle`, um pacote só, porque são seis tabelas pequenas e o custo real é o número de idas ao servidor. `scheduleSync` agrupa em 1,2 s: salvar um lugar com cinco fotos dispara seis escritas, e sem o agrupamento seriam seis flushes com o cadastro ainda aberto na tela. Excluir um lugar apaga as fotos do R2 à mão (a FK do D1 derruba o metadado; o objeto no bucket não tem FK e ficaria órfão ocupando espaço para sempre).
+
+### Fotos dos lugares (R2) — como a autenticação funciona
+
+Os bytes vão para o R2 e a exibição é `<img src="/api/places/photos/:id">`. Uma tag `<img>` **não manda cabeçalho `Authorization`**, então com `APP_ACCESS_TOKEN` configurado toda foto vinda do servidor respondia 401. Por isso `src/api/client.js` espelha o token num cookie `atlas_token` (`syncTokenCookie`, `SameSite=Lax`, `Secure` em HTTPS) — o Worker já aceitava esse cookie em `authorized()`. Se as fotos voltarem a sumir, confira o cookie ANTES de olhar o R2.
+
+O componente `Photo` (`places/components/bits.jsx`) resolve a URL de forma assíncrona via estado: `photoUrl()` sozinho é síncrono e nunca dispara re-render, então usá-lo direto no `useState` inicial prende a miniatura na URL remota. Blob local primeiro, remoto como queda, placeholder `.photo-missing` se os dois falharem.
+
+### Largura de conteúdo e faixas de tela
+
+Dois tokens em `global.css`, e os dois valem para TODAS as faixas horizontais de uma tela (`.head-inner`, `.scroll-inner`, `.places-chips`, `.places-sortbar`, `.places-searchbar`, `.places-mapbar`, `.places-filters`) — se uma ficar de fora, os chips começam num x e os cartões em outro:
+
+- `--gutter`: distância até a borda. 24px → 32px (≥600) → 48px (≥1400).
+- `--content-max`: teto da coluna. `none` no telefone → 720px (≥600) → 1180px (≥900) → **`none` de novo a partir de 1400px**.
+
+O teto voltar a cair em telas grandes é deliberado: dali em diante o espaço é preenchido por MAIS COLUNAS, não por linhas mais longas — `.col-flow` reparte as seções em 2 (≥1100) e 3 (≥1600), e `.places-list` vira grade de cartões de 340px. Quem ainda precisa de linha curta se protege sozinho (`.section-note` tem `max-width: 68ch`). Limitar a largura ali só criaria margem morta, que foi a reclamação original.
+
+O ponto de corte da navegação é 900px: abaixo disso são as abas de baixo (toque), acima é trilha lateral ou header. A faixa 600–899px é tablet: ocupa a janela inteira, mas mantém as abas.
+
+`.top-bar` tem `backdrop-filter`, que cria stacking context — ela **precisa** de `position: relative; z-index: 30`, senão `.app-main` cobre o menu de troca de app e ele deixa de receber cliques.
+
+### Cartões e controles nativos
+
+`.card` **tem padding por padrão** (`var(--space-md)`). Não tinha, e os dois apps reagiram de formas opostas: o Estudos repetia `padding` no `style` de cada cartão, o Lugares não repetia em 22 deles — e ali o conteúdo encostava na borda. Cartão que é CONTAINER de linhas zera o padding (`.card.is-rows`, `.card.places-menu`); o respiro é das linhas, senão a divisória não chega à borda. Note que `.places-menu` estiliza os FILHOS: para um cartão que é ele próprio um botão, use `.places-row-btn`.
+
+Os overrides de tema (`:root[data-theme='dark'|'light']`) precisam trazer `color-scheme` junto com os tokens. Ele é o que pinta os controles NATIVOS — popup de `<select>`, barra de rolagem, seletor de data. Sem isso, sistema no claro + app no escuro dava menu branco com texto branco no seletor de cidade.
 
 ### Identidade visual Atlas v2 (sóbrio)
 

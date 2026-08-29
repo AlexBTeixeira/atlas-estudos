@@ -158,17 +158,24 @@ export default function Settings() {
     <Screen>
       <ScreenHeader kicker="Ajustes" title="Mais" />
       <ScrollArea>
+        {/* Em telas largas as seções se repartem em duas colunas (.col-flow):
+            são cartões independentes, e uma pilha única deixava metade do
+            monitor vazia. */}
+        <div className="col-flow">
         {/* Tema */}
-        <MetaLabel>Tema</MetaLabel>
-        <div style={{ display: 'flex', gap: 'var(--space-xs)', margin: '8px 0 var(--space-lg)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Tema</MetaLabel>
+        <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
           {[['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Escuro']].map(([k, label]) => (
             <PressableScale key={k} onClick={() => changeTheme(k)} className="chip" data-active={theme === k} style={{ flex: 1, justifyContent: 'center' }}>{label}</PressableScale>
           ))}
         </div>
+        </section>
 
         {/* Navegação do desktop: trilha lateral ou header no topo (toggle) */}
-        <MetaLabel>Navegação (desktop)</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)', display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Navegação (desktop)</MetaLabel>
+        <div className="card card-pad" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="t-bodyEmphasis">Menu no topo</div>
             <p className="t-body tsec" style={{ margin: '2px 0 0' }}>
@@ -188,21 +195,25 @@ export default function Settings() {
             <span style={{ width: 22, height: 22, borderRadius: 999, background: '#fff', boxShadow: 'var(--shadow-card)' }} />
           </PressableScale>
         </div>
+        </section>
 
         {/* Provedor de IA (enriquecimento, tags, título, resumo semanal) */}
-        <MetaLabel>Provedor de IA</MetaLabel>
-        <div style={{ display: 'flex', gap: 'var(--space-xs)', margin: '8px 0 8px' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Provedor de IA</MetaLabel>
+        <div style={{ display: 'flex', gap: 'var(--space-xs)', marginBottom: 'var(--space-xs)' }}>
           {[['gemini', 'Gemini'], ['claude', 'Claude · Haiku 4.5']].map(([k, label]) => (
             <PressableScale key={k} onClick={() => changeProvider(k)} className="chip" data-active={aiProvider === k} style={{ flex: 1, justifyContent: 'center' }}>{label}</PressableScale>
           ))}
         </div>
-        <p className="t-body tsec" style={{ margin: '0 0 var(--space-lg)' }}>
+        <p className="t-body tsec section-note">
           Escolhe qual modelo enriquece as notas. Cada provedor usa sua própria chave no servidor (Worker Secret); o app só envia a sua escolha, nunca a chave.
         </p>
+        </section>
 
         {/* Autosave */}
-        <MetaLabel>Autosave da captura</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)', display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Autosave da captura</MetaLabel>
+        <div className="card card-pad" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
           <input
             type="range" min={1000} max={10000} step={500} value={interval}
             onChange={(e) => saveInterval(e.target.value)}
@@ -210,18 +221,22 @@ export default function Settings() {
           />
           <span className="t-meta" style={{ color: 'var(--text-secondary)', minWidth: 56, textAlign: 'right' }}>{(interval / 1000).toFixed(1)}s</span>
         </div>
+        </section>
 
         {/* Destino Notion por curso */}
-        <MetaLabel>Destino padrão do Notion (por curso)</MetaLabel>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Destino padrão do Notion (por curso)</MetaLabel>
         <CoursesNotionDest />
+        </section>
 
         {/* Conquistas */}
-        <MetaLabel>Conquistas</MetaLabel>
-        <div className="grid-cards" style={{ margin: '8px 0 var(--space-lg)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Conquistas</MetaLabel>
+        <div className="grid-cards">
           {Object.entries(ACHIEVEMENTS).map(([slug, a]) => {
             const got = unlockedSet.has(slug)
             return (
-              <div key={slug} className="card" style={{ padding: 'var(--space-md)', display: 'flex', gap: 'var(--space-sm)', alignItems: 'center', opacity: got ? 1 : 0.55 }}>
+              <div key={slug} className="card card-pad" style={{ display: 'flex', gap: 'var(--space-sm)', alignItems: 'center', opacity: got ? 1 : 0.55 }}>
                 <CategoryGlyph shape={a.glyph} size={22} active={got} />
                 <div style={{ minWidth: 0 }}>
                   <div className="t-bodyEmphasis" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.title}</div>
@@ -231,10 +246,13 @@ export default function Settings() {
             )
           })}
         </div>
+        </section>
 
         {/* Sincronização */}
-        <MetaLabel>Sincronização</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-sm)', display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Sincronização</MetaLabel>
+        <div className="stack">
+        <div className="card card-pad" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)' }}>
           <span style={{ width: 10, height: 10, borderRadius: 999, flexShrink: 0, background: online ? 'var(--brand-fallback)' : 'var(--text-tertiary)' }} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="t-bodyEmphasis">{online ? 'Online' : 'Offline'}</div>
@@ -248,16 +266,16 @@ export default function Settings() {
             {syncing ? 'Sincronizando…' : 'Sincronizar'}
           </PressableScale>
         </div>
-        <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+        <p className="t-body tsec section-note" style={{ marginBottom: 0 }}>
           Atalho: <strong>duplo clique no logo “Atlas.”</strong> sincroniza de qualquer tela.
         </p>
 
         {/* Fila travada — o motivo da recusa, item a item. Sem isto, o contador de
             pendências fica num número que nenhum botão resolve e ninguém sabe por quê. */}
         {stuck.length > 0 && (
-          <div className="card" style={{ padding: 'var(--space-md)', margin: '0 0 var(--space-lg)' }}>
+          <div className="card card-pad">
             <div className="t-bodyEmphasis">O servidor recusou estes registros</div>
-            <p className="t-body tsec" style={{ margin: '4px 0 var(--space-md)' }}>
+            <p className="t-body tsec section-note" style={{ marginTop: 4 }}>
               Eles continuam salvos neste aparelho — só não sobem. O motivo mais comum é
               dependência ausente no servidor (o curso da nota) ou uma migração do banco
               que ainda não foi aplicada no D1 remoto.
@@ -279,8 +297,8 @@ export default function Settings() {
           </div>
         )}
 
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '0 0 var(--space-lg)' }}>
-          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note">
             Reenvia todos os dados locais ao servidor, na ordem certa (cursos primeiro). Use se o servidor foi resetado ou se notas estão presas sem sincronizar.
           </p>
           <PressableScale onClick={resyncAll} className="btn btn-ghost btn-block" disabled={resyncing || !online} style={{ opacity: resyncing || !online ? 0.6 : 1 }}>
@@ -312,11 +330,14 @@ export default function Settings() {
             </div>
           )}
         </div>
+        </div>
+        </section>
 
         {/* Meta DIÁRIA de revisão — separada das metas semanais por curso */}
-        <MetaLabel>Meta diária de revisão</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)' }}>
-          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Meta diária de revisão</MetaLabel>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note">
             Quantos ITENS de repetição espaçada por dia — é este número que define o tamanho da
             fila (o resto do acervo espera a vez, sorteado, nos próximos dias). O tempo continua
             sendo medido: ao fim de cada rodada ele vira sessão de estudo, com XP e streak. A meta
@@ -333,17 +354,19 @@ export default function Settings() {
             <span className="t-meta" style={{ color: 'var(--text-secondary)', minWidth: 78, textAlign: 'right' }}>{reviewGoal} ITENS</span>
           </div>
         </div>
+        </section>
 
         {/* Geração do material de revisão a partir das notas existentes */}
-        <MetaLabel>Questões e flashcards</MetaLabel>
-        <div style={{ margin: '8px 0 var(--space-lg)' }}>
-          <ReviewBackfill />
-        </div>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Questões e flashcards</MetaLabel>
+        <ReviewBackfill />
+        </section>
 
         {/* Tags por IA — curadoria das notas (alimenta a busca e o Grafo) */}
-        <MetaLabel>Tags das notas</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)' }}>
-          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Tags das notas</MetaLabel>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note">
             Notas enriquecidas já ganham tags automaticamente. Use isto para etiquetar as notas
             antigas: a IA lê o texto e grava só o campo de tags — nenhuma nota é alterada ou apagada.
             As tags alimentam a busca e as conexões do Grafo.
@@ -371,11 +394,13 @@ export default function Settings() {
             </PressableScale>
           )}
         </div>
+        </section>
 
         {/* Backup local */}
-        <MetaLabel>Backup dos dados</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)' }}>
-          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>Exporte tudo (cursos, metas, sessões, notas) para um arquivo, ou restaure de um backup.</p>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Backup dos dados</MetaLabel>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note">Exporte tudo (cursos, metas, sessões, notas) para um arquivo, ou restaure de um backup.</p>
           <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
             <PressableScale onClick={exportBackup} className="btn btn-ghost" style={{ flex: 1 }}>Exportar</PressableScale>
             <label className="btn btn-ghost" style={{ flex: 1, cursor: 'pointer' }}>
@@ -384,11 +409,13 @@ export default function Settings() {
             </label>
           </div>
         </div>
+        </section>
 
         {/* Acesso ao servidor (token do app — NÃO é chave de terceiros) */}
-        <MetaLabel>Acesso ao servidor</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 var(--space-lg)' }}>
-          <p className="t-body tsec" style={{ margin: '0 0 var(--space-sm)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Acesso ao servidor</MetaLabel>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note" style={{ marginBottom: 'var(--space-sm)' }}>
             Token de acesso ao seu Worker (se você o protegeu com <code>APP_ACCESS_TOKEN</code>). Fica só neste dispositivo.
           </p>
           <input
@@ -398,24 +425,30 @@ export default function Settings() {
           />
           <button className="btn btn-ghost btn-block" onClick={saveToken} style={{ marginTop: 'var(--space-sm)' }}>Salvar token</button>
         </div>
+        </section>
 
         {/* Nota de segurança (sem campos de chave de API — §2) */}
-        <div className="card" style={{ padding: 'var(--space-md)', marginBottom: 'var(--space-lg)' }}>
-          <MetaLabel>Segurança</MetaLabel>
-          <p className="t-body tsec" style={{ margin: '8px 0 0' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Segurança</MetaLabel>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note" style={{ marginBottom: 0 }}>
             As chaves do Gemini, do Claude (Anthropic) e do Notion ficam no servidor (Worker Secrets) e nunca trafegam para este app.
           </p>
         </div>
+        </section>
 
         {/* Zona de perigo */}
-        <MetaLabel>Zona de perigo</MetaLabel>
-        <div className="card" style={{ padding: 'var(--space-md)', margin: '8px 0 0' }}>
-          <p className="t-body tsec" style={{ margin: '0 0 var(--space-md)' }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Zona de perigo</MetaLabel>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note">
             Apaga todos os dados deste dispositivo. Faça um backup antes, se quiser guardar. O servidor não é afetado.
           </p>
           <PressableScale onClick={wipeLocal} className="btn btn-ghost btn-block" style={{ color: 'var(--text-secondary)' }}>
             Apagar todos os dados locais
           </PressableScale>
+        </div>
+        </section>
         </div>
       </ScrollArea>
     </Screen>

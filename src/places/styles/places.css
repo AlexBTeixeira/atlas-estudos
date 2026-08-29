@@ -59,8 +59,14 @@
   display: flex;
   gap: 6px;
   overflow-x: auto;
-  padding: 0 var(--space-lg) var(--space-sm);
+  padding: 0 var(--gutter) var(--space-sm);
   scrollbar-width: none;
+  /* Mesma coluna do cabecalho e da area de rolagem (--content-max, global.css).
+     Se as faixas nao dividirem a mesma largura, os chips ficam alinhados a
+     esquerda enquanto os cartoes ficam centralizados — e a tela parece torta. */
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
 }
 .places-chips::-webkit-scrollbar { display: none; }
 
@@ -68,7 +74,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
-  margin: 0 var(--space-lg) var(--space-sm);
+  margin: 0 auto var(--space-sm);
+  width: calc(100% - 2 * var(--gutter));
+  max-width: var(--content-max);
   padding: var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -83,8 +91,19 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
-  padding: 0 var(--space-lg) var(--space-xs);
+  padding: 0 var(--gutter) var(--space-xs);
   flex-wrap: wrap;
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
+}
+
+/* Faixa da busca — mesma coluna das demais. */
+.places-searchbar {
+  padding: 0 var(--gutter) var(--space-sm);
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
 }
 .places-sort-pill {
   padding: 4px 8px;
@@ -217,6 +236,67 @@
 }
 @media (min-width: 700px) {
   .places-gallery { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px; }
+}
+
+/* Grade de "com quem?" — cinco opcoes agora, e nao quatro.
+   Grade e nao `flex: 1` em fila: com cinco itens num telefone de 360px, cada
+   um ficaria com 62px e o rotulo "Trabalho" quebraria no meio. Aqui elas
+   passam para a linha de baixo em vez de espremer. */
+.companion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Etiquetas de acompanhante no cartao da visita e nos filtros. */
+.companion-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* Placeholder de foto que nao carregou. Ocupa o mesmo espaco da imagem em vez
+   de deixar um buraco na grade (era o que `visibility: hidden` fazia). */
+.photo-missing {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 40px;
+  background:
+    repeating-linear-gradient(
+      45deg,
+      var(--surface-muted) 0 6px,
+      transparent 6px 12px
+    );
+  background-color: var(--surface);
+}
+
+/* Lista de lugares.
+   No telefone e uma coluna; no desktop vira grade — um cartao de 340px repetido
+   ate encher a largura. Era aqui que o monitor grande mais desperdicava espaco:
+   um cartao com foto de 76px ocupando 1180px de linha. */
+.places-list { display: flex; flex-direction: column; gap: 8px; }
+.places-list[data-view='compact'] { gap: 4px; }
+
+@media (min-width: 900px) {
+  .places-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: var(--space-sm);
+    align-items: start;
+  }
+  /* A lista compacta existe para VARRER sessenta nomes: colunas mais estreitas
+     e mais numerosas servem melhor a esse uso do que cartoes largos. */
+  .places-list[data-view='compact'] {
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 4px;
+  }
 }
 
 /* ------------------------------------------------------------------ ficha */
@@ -445,6 +525,80 @@
 
 /* ------------------------------------------------------------------ mapa */
 
+/* Barra de recorte do mapa: cidade + com quem.
+   Fica FORA do mapa, e nao flutuando sobre ele, porque ela e o que define o que
+   o mapa mostra — um controle que muda o conteudo nao deve tapar o conteudo. */
+.places-mapbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  padding: 0 var(--gutter) var(--space-sm);
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
+}
+
+.places-city {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  flex-shrink: 0;
+}
+.places-city select {
+  border: none;
+  outline: none;
+  font-family: var(--font-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 46vw;
+  /* Fundo e cor EXPLICITOS (e nao `background: none`): o popup nativo herda
+     daqui em boa parte dos navegadores. Junto com o `color-scheme` por tema em
+     tokens.css, e o que impede o menu branco com texto branco. */
+  background: var(--surface);
+  color: var(--text);
+}
+/* Algumas engines so pintam o popup se as OPCOES tiverem cor propria. */
+.places-city select option {
+  background: var(--surface-elevated);
+  color: var(--text);
+}
+
+.places-mapbar-comp { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+
+.places-mapbar-note {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 0 var(--gutter) var(--space-sm);
+  width: 100%;
+  max-width: var(--content-max);
+  margin-inline: auto;
+}
+.places-linkish {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text);
+  text-decoration: underline;
+}
+
+@media (min-width: 600px) {
+  .places-city select { max-width: none; }
+}
+
 .places-map-wrap { position: relative; flex: 1; min-height: 0; }
 .places-map { position: absolute; inset: 0; background: var(--surface-muted); }
 /* O mapa é um serviço externo com a própria paleta; a moldura é nossa. */
@@ -663,7 +817,12 @@
 
 /* ------------------------------------------------------------------ listas */
 
+/* Container de linhas: o respiro e das LINHAS, nao do cartao. Especificidade
+   0,2,0 para vencer o `padding` padrao de `.card` sem depender da ordem em que
+   os dois arquivos de CSS entram no bundle. */
+.card.places-menu,
 .places-menu { padding: 0; }
+
 .places-menu > button {
   display: flex;
   align-items: center;
@@ -678,6 +837,19 @@
 }
 .places-menu > button[data-last] { border-bottom: none; }
 
+/* Linha SOLTA com cara de item de menu, para o cartao que e um botao so.
+   Existe porque `.places-menu` estiliza os filhos: usa-la num elemento que E o
+   proprio botao nao casava com `> button`, e o bloco perdia flex e padding —
+   era o cartao quebrado da "Zona de risco", com icone, titulo e linha mono
+   empilhados soltos e o texto vazando por cima da borda. */
+.places-row-btn {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+}
+
 .places-cat-row {
   display: flex;
   align-items: center;
@@ -686,6 +858,27 @@
   border-bottom: 1px solid var(--border);
 }
 .places-cat-row[data-last] { border-bottom: none; }
+
+/* Subtipos de uma categoria, abertos embaixo da linha dela.
+   Recuo a esquerda alinhado com o texto da categoria (icone 34 + gap 10): o
+   recuo e o que diz "isto pertence aquela linha", sem precisar de moldura. */
+.places-sub-panel {
+  padding: 8px var(--space-md) 12px 60px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.places-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.places-sub-row + .places-sub-row { border-top: 1px solid var(--border); }
+
+@media (max-width: 420px) {
+  /* No telefone o recuo custa caro demais em largura util. */
+  .places-sub-panel { padding-left: var(--space-md); }
+}
 
 .places-icon-grid {
   display: grid;

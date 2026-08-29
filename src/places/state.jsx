@@ -4,6 +4,7 @@ import { db } from '../db/db.js'
 import { useApp } from '../state/store.jsx'
 import { allPlaces, syncAchievements, pullPlaces, scheduleSync } from './db/places-repo.js'
 import { buildCategoryMap } from './lib/categories.js'
+import { buildSubtypeMap } from './lib/subtypes.js'
 import { PLACE_ACHIEVEMENTS } from './lib/achievements.js'
 import { currentPosition } from './lib/distance.js'
 
@@ -35,9 +36,14 @@ export function PlacesProvider({ children }) {
   const places = useLiveQuery(() => allPlaces(), [], null)
   const lists = useLiveQuery(() => db.place_lists.toArray(), [], null)
   const customCategories = useLiveQuery(() => db.place_categories.toArray(), [], null)
+  const customSubtypes = useLiveQuery(() => db.place_subtypes.toArray(), [], null)
   const unlocked = useLiveQuery(() => db.place_achievements.toArray(), [], null)
 
   const catMap = useMemo(() => buildCategoryMap(customCategories || []), [customCategories])
+  // Indice id -> subtipo de TODAS as categorias (embutidos + criados a mao).
+  // Vive aqui, e nao em cada tela, porque o rotulo do subtipo aparece no cartao,
+  // na ficha, no filtro e no formulario — quatro leituras do mesmo dado.
+  const subtypeMap = useMemo(() => buildSubtypeMap(customSubtypes || []), [customSubtypes])
   const isDark = useMemo(() => {
     if (theme === 'dark') return true
     if (theme === 'light') return false
@@ -105,6 +111,8 @@ export function PlacesProvider({ children }) {
     places: places || [],
     lists: lists || [],
     customCategories: customCategories || [],
+    customSubtypes: customSubtypes || [],
+    subtypeMap,
     unlockedAchievements: unlocked || [],
     catMap, isDark, ready, notify,
     userLocation, requestLocation,

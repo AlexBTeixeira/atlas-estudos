@@ -1,7 +1,9 @@
 import { db, uid, nowISO } from '../../db/db.js'
 import { api, enqueue, flushOutbox } from '../../api/client.js'
 import { earnedAchievements } from '../lib/achievements.js'
-import { uploadPendingPhotos } from '../lib/photos.js'
+import { normalizeCompanions, visitCompanions } from '../lib/companions.js'
+import { subtypeId } from '../lib/subtypes.js'
+import { uploadPendingPhotos, forgetPhotoUrl } from '../lib/photos.js'
 
 /**
  * Repositório de Lugares — mesmo local-first do resto do Atlas: grava no Dexie
@@ -51,7 +53,11 @@ export async function hydratePlaces(places) {
     // convertidos AQUI, não na tela: `{visit.poa_em_dobro && <Badge/>}` com o
     // valor 0 faz o React desenhar um "0" solto no meio do cartão.
     const vs = (visitsBy.get(p.id) || [])
-      .map((v) => ({ ...v, poa_em_dobro: !!v.poa_em_dobro }))
+      // `companions` e resolvido AQUI, uma vez, e nao em cada tela: ele pode vir
+      // como array (Dexie), string JSON (D1) ou so `companion` no singular (todo
+      // registro anterior a esta versao). Deixar essa decisao para a UI daria
+      // tres leituras diferentes do mesmo campo em cinco lugares.
+      .map((v) => ({ ...v, poa_em_dobro: !!v.poa_em_dobro, companions: visitCompanions(v) }))
       .sort((a, b) => String(b.date).localeCompare(String(a.date)))
     const ph = (photosBy.get(p.id) || []).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
     return {
@@ -125,6 +131,8 @@ export async function savePlace(patch) {
     tags: JSON.stringify(patch.tags ?? parseTags(existing?.tags)),
     is_favorite: (patch.is_favorite ?? existing?.is_favorite) ? 1 : 0,
     status: patch.status || existing?.status || 'visited',
+    subtype: patch.subtype !== undefined ? clean(patch.subtype) : (existing?.subtype ?? ''),
+    city: patch.city !== undefined ? clean(patch.city) : (existing?.city ?? ''),
     cover_photo_id: patch.cover_photo_id !== undefined ? patch.cover_photo_id : (existing?.cover_photo_id ?? null),
     is_permanently_closed: (patch.is_permanently_closed ?? existing?.is_permanently_closed) ? 1 : 0,
     closed_at: patch.closed_at !== undefined ? patch.closed_at : (existing?.closed_at ?? null),
@@ -200,6 +208,8 @@ export async function duplicatePlace(id) {
   return savePlace({
     name: `${p.name} (cópia)`,
     category: p.category,
+    subtype: p.subtype || '',
+    city: p.city || '',
     address: p.address,
     lat: p.lat,
     lng: p.lng,
@@ -221,13 +231,20 @@ export async function duplicatePlace(id) {
 export async function saveVisit(placeId, patch) {
   const now = nowISO()
   const existing = patch.id ? await db.place_visits.get(patch.id) : null
+  const companions = normalizeCompanions(
+    patch.companions !== undefined ? patch.companions : visitCompanions(existing)
+  )
   const row = {
     id: patch.id || uid(),
     place_id: placeId,
     date: patch.date || existing?.date || now,
     rating: patch.rating ?? existing?.rating ?? 0,
     comment: clean(patch.comment ?? existing?.comment),
-    companion: patch.companion !== undefined ? patch.companion : (existing?.companion ?? null),
+    // A lista e a fonte da verdade; `companion` (singular) recebe o primeiro dela.
+    // A coluna antiga continua gravada de proposito: e o que mantem os registros
+    // ja existentes legiveis e um aparelho com a versao anterior do app coerente.
+    companions: companions,
+    companion: companions[0] ?? null,
     poa_em_dobro: (patch.poa_em_dobro ?? existing?.poa_em_dobro) ? 1 : 0,
     created_at: existing?.created_at || now,
     updated_at: now
@@ -275,6 +292,7 @@ async function recomputeRating(placeId, { promoteFromWishlist = false } = {}) {
 export async function deletePhotoRow(photo) {
   await db.place_photos.delete(photo.id)
   await db.place_photo_blobs.delete(photo.id)
+  forgetPhotoUrl(photo.id) // devolve a object URL ao navegador
   const place = await db.places.get(photo.place_id)
   if (place?.cover_photo_id === photo.id) await savePlace({ id: photo.place_id, cover_photo_id: null })
   await enqueue('place_photo', 'upsert', { id: photo.id, _deleted: true }, photo.id)
@@ -356,6 +374,50 @@ export async function deleteCategory(id) {
   scheduleSync()
 }
 
+// ---------------------------------------------------------------- subtipos
+
+export const allSubtypes = () => db.place_subtypes.toArray()
+
+/**
+ * Cria (ou renomeia) um subtipo dentro de uma categoria.
+ *
+ * O id vem de `subtypeId(categoria, nome)` e nao de `uid()`. Isso torna a
+ * criacao IDEMPOTENTE por nome: escolher a sugestao "Sushi" duas vezes, ou
+ * cria-la offline no celular e no PC, resolve na mesma linha em vez de encher a
+ * lista de subtipos identicos que nenhum filtro conseguiria juntar depois.
+ */
+export async function saveSubtype({ category, name }) {
+  const label = clean(name)
+  if (!label) return null
+  const id = subtypeId(category, label)
+  if (!id) return null
+  const now = nowISO()
+  const existing = await db.place_subtypes.get(id)
+  const row = {
+    id,
+    category: category || 'other',
+    name: label,
+    created_at: existing?.created_at || now,
+    updated_at: now
+  }
+  await db.place_subtypes.put(row)
+  await enqueue('place_subtype', 'upsert', row, row.id)
+  scheduleSync()
+  return row
+}
+
+/**
+ * Apaga o subtipo. Os lugares que o usavam NAO somem nem mudam de categoria —
+ * eles ficam apontando para um id sem linha, e `subtypeLabel` reconstroi o
+ * rotulo a partir do proprio id. Perder um restaurante por causa de uma
+ * etiqueta seria a mesma troca ruim que `deleteCategory` ja recusa fazer.
+ */
+export async function deleteSubtype(id) {
+  await db.place_subtypes.delete(id)
+  await enqueue('place_subtype', 'upsert', { id, _deleted: true }, id)
+  scheduleSync()
+}
+
 // ---------------------------------------------------------------- conquistas
 
 /**
@@ -423,16 +485,30 @@ export async function clearAllPlaces() {
  */
 export async function pullPlaces() {
   if (!navigator.onLine) return { offline: true }
+
+  // Sobe o que ficou para trás ANTES de baixar.
+  //
+  // Uma foto tirada offline só subia quando alguma outra escrita acontecesse
+  // (era o `scheduleSync` de uma edição que arrastava a fila junto). Quem
+  // fotografava offline e no dia seguinte só ABRIA o app nunca via a foto
+  // aparecer no outro aparelho — o upload não tinha gatilho nenhum. Aqui ele
+  // ganha o gatilho do boot e do "voltou a ter rede".
+  await uploadPendingPhotos().catch(() => {})
+
   let data
   try {
     data = await api.getPlacesBundle()
   } catch (e) {
     return { pullFailed: true, error: e?.detail || e?.message || '' }
   }
-  const { places = [], visits = [], photos = [], lists = [], categories = [], achievements = [] } = data || {}
+  const {
+    places = [], visits = [], photos = [], lists = [],
+    categories = [], subtypes = [], achievements = []
+  } = data || {}
 
   await db.transaction('rw',
-    db.places, db.place_visits, db.place_photos, db.place_lists, db.place_categories, db.place_achievements,
+    db.places, db.place_visits, db.place_photos, db.place_lists,
+    db.place_categories, db.place_subtypes, db.place_achievements,
     async () => {
       for (const p of places) {
         const local = await db.places.get(p.id)
@@ -460,13 +536,17 @@ export async function pullPlaces() {
         const local = await db.place_categories.get(c.id)
         if (!local || (local.updated_at || '') <= (c.updated_at || '')) await db.place_categories.put(c)
       }
+      for (const st of subtypes) {
+        const local = await db.place_subtypes.get(st.id)
+        if (!local || (local.updated_at || '') <= (st.updated_at || '')) await db.place_subtypes.put(st)
+      }
       for (const a of achievements) await db.place_achievements.put(a)
     }
   )
   return {
     pulled: {
       places: places.length, visits: visits.length, photos: photos.length,
-      lists: lists.length, categories: categories.length
+      lists: lists.length, categories: categories.length, subtypes: subtypes.length
     }
   }
 }

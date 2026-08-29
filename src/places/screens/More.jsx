@@ -60,7 +60,12 @@ export default function More() {
           <Stat value={stats.totalVisits} label="Visitas" />
         </div>
 
-        <div className="card places-menu" style={{ marginTop: 'var(--space-lg)' }}>
+        {/* Em telas largas as seções se repartem em duas colunas (.col-flow):
+            são blocos independentes, e uma pilha única deixava metade do
+            monitor vazia. */}
+        <div className="col-flow" style={{ marginTop: 'var(--space-lg)' }}>
+        <section className="section">
+        <div className="card places-menu">
           {MENU.map((item, i) => (
             <PressableScale
               key={item.screen}
@@ -76,9 +81,11 @@ export default function More() {
             </PressableScale>
           ))}
         </div>
+        </section>
 
-        <div style={{ marginTop: 'var(--space-lg)' }}><MetaLabel>Dados</MetaLabel></div>
-        <div className="card places-menu" style={{ marginTop: 8 }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Dados</MetaLabel>
+        <div className="card places-menu">
           <PressableScale onClick={() => push('import')}>
             <span className="place-info-icon"><Icon name="upload" size={16} /></span>
             <span style={{ flex: 1, textAlign: 'left' }}>
@@ -111,9 +118,11 @@ export default function More() {
             </span>
           </PressableScale>
         </div>
+        </section>
 
-        <div style={{ marginTop: 'var(--space-lg)' }}><MetaLabel>Sincronização</MetaLabel></div>
-        <div className="card" style={{ marginTop: 8 }}>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Sincronização</MetaLabel>
+        <div className="card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span className="place-info-icon"><Icon name="refresh" size={16} /></span>
             <span style={{ flex: 1, minWidth: 0 }}>
@@ -125,7 +134,7 @@ export default function More() {
               </MetaLabel>
             </span>
           </div>
-          <p className="t-body tsec" style={{ fontSize: 13, margin: 'var(--space-sm) 0 0' }}>
+          <p className="t-body tsec section-note" style={{ fontSize: 13, margin: 'var(--space-sm) 0 0' }}>
             As fotos ficam no seu navegador e no armazenamento do servidor. Tudo o mais sincroniza pelo mesmo
             caminho do Atlas Estudos — inclusive o duplo clique no logo.
           </p>
@@ -138,21 +147,25 @@ export default function More() {
             style={{ marginTop: 'var(--space-sm)' }}
           >
             <Icon name="refresh" size={14} /> {busy === 'sync' ? 'Sincronizando…' : 'Sincronizar Lugares agora'}
+
           </PressableScale>
         </div>
+        </section>
 
-        <div style={{ marginTop: 'var(--space-lg)' }}><MetaLabel>Zona de risco</MetaLabel></div>
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Zona de risco</MetaLabel>
         <PressableScale
           onClick={() => setConfirmClear(true)}
-          className="card places-menu"
-          style={{ marginTop: 8, width: '100%' }}
+          className="card places-row-btn"
         >
           <span className="place-info-icon"><Icon name="warn" size={16} /></span>
-          <span style={{ flex: 1, textAlign: 'left' }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
             <span className="t-cardTitle" style={{ display: 'block', fontSize: 15 }}>Apagar todos os lugares</span>
             <MetaLabel>Não toca no Atlas Estudos · irreversível</MetaLabel>
           </span>
         </PressableScale>
+        </section>
+        </div>
 
         <p className="t-meta uppercase tter" style={{ textAlign: 'center', marginTop: 'var(--space-xl)' }}>
           Lugares · Atlas pessoal

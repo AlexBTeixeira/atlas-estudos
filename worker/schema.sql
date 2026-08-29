@@ -165,6 +165,12 @@ CREATE TABLE IF NOT EXISTS places (
   tags                  TEXT NOT NULL DEFAULT '[]',   -- JSON string, nunca NULL
   is_favorite           INTEGER NOT NULL DEFAULT 0,
   status                TEXT NOT NULL DEFAULT 'visited', -- 'visited' | 'wishlist'
+  -- Subtipo dentro da categoria (sushi em restaurante, confeitaria em cafe).
+  -- Guarda o ID, nao o rotulo: renomear o subtipo nao pode desgarrar os lugares.
+  subtype               TEXT NOT NULL DEFAULT '',
+  -- Cidade. So e consultada quando o lugar nao tem coordenada; com coordenada,
+  -- o filtro do mapa deduz a cidade pelo catalogo (src/places/lib/cities.js).
+  city                  TEXT NOT NULL DEFAULT '',
   cover_photo_id        TEXT,
   is_permanently_closed INTEGER NOT NULL DEFAULT 0,
   closed_at             TEXT,
@@ -178,7 +184,11 @@ CREATE TABLE IF NOT EXISTS place_visits (
   date         TEXT NOT NULL,
   rating       INTEGER NOT NULL DEFAULT 0,
   comment      TEXT NOT NULL DEFAULT '',
+  -- `companion` (singular) e o PRIMEIRO da lista, mantido para os dados antigos
+  -- continuarem legiveis sem backfill e para um dispositivo com a versao antiga
+  -- do app ainda gravar algo coerente. A fonte da verdade e `companions`.
   companion    TEXT,                                -- alone | family | friends | partner
+  companions   TEXT NOT NULL DEFAULT '[]',          -- JSON: varios acompanhantes na mesma ida
   poa_em_dobro INTEGER NOT NULL DEFAULT 0,
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL
@@ -215,6 +225,19 @@ CREATE TABLE IF NOT EXISTS place_categories (
   updated_at  TEXT NOT NULL
 );
 
+-- Subtipos criados a mao. Tabela propria (e nao texto livre no lugar) porque o
+-- subtipo e um vocabulario reutilizavel: precisa aparecer na sugestao e no
+-- filtro antes de um segundo lugar usa-lo, e sobreviver a exclusao do unico
+-- lugar que o usava. O id e deterministico (`categoria--slug`) para dois
+-- dispositivos offline convergirem na mesma linha em vez de duplicarem.
+CREATE TABLE IF NOT EXISTS place_subtypes (
+  id         TEXT PRIMARY KEY,
+  category   TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS place_achievements (
   id          TEXT PRIMARY KEY,
   unlocked_at TEXT NOT NULL
@@ -237,6 +260,8 @@ CREATE INDEX IF NOT EXISTS idx_place_photos_visit ON place_photos(visit_id);
 CREATE INDEX IF NOT EXISTS idx_places_category    ON places(category);
 CREATE INDEX IF NOT EXISTS idx_places_status      ON places(status);
 CREATE INDEX IF NOT EXISTS idx_places_updated     ON places(updated_at);
+CREATE INDEX IF NOT EXISTS idx_places_subtype     ON places(subtype);
+CREATE INDEX IF NOT EXISTS idx_place_subtypes_cat ON place_subtypes(category);
 
 INSERT OR IGNORE INTO gamification (id, xp_total, streak_count, streak_last_day, updated_at)
 VALUES (1, 0, 0, NULL, datetime('now'));
