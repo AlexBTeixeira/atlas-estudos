@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db.js'
 import { createGoal, deleteGoal, updateGoal, archiveCourse, updateCourse, createTask, updateTask, toggleTaskDone, deleteTask } from '../db/repo.js'
 import { weeklyGoalProgress } from '../lib/gamification.js'
-import { saveDiscipline } from '../db/discipline-repo.js'
-import { compareDisciplines, disciplineName, lessonStats } from '../lib/disciplines.js'
+import { saveDiscipline, localPortalConfig } from '../db/discipline-repo.js'
+import { compareDisciplines, disciplineName, lessonStats, profileLabel } from '../lib/disciplines.js'
+import PortalPanel from '../components/PortalPanel.jsx'
 import { formatDuration, relativeFromNow } from '../lib/time.js'
 import { kindLabel, statusLabel, normalizeUrl, COURSE_STATUSES } from '../lib/courses.js'
 import { dueMetaLabel, compareTasks, taskKindLabel } from '../lib/tasks.js'
@@ -19,8 +20,14 @@ import TaskForm from './TaskForm.jsx'
 import Overlay from '../components/Overlay.jsx'
 
 export default function CourseDetail({ id, onClose }) {
-  const { openNote, goSession, openDiscipline } = useApp()
+  const { openNote, goSession, openDiscipline, notify } = useApp()
   const course = useLiveQuery(() => db.courses.get(id), [id])
+  // Perfil do portal (fia/pucrs) a que ESTE curso corresponde — habilita o
+  // painel de "curso inteiro". Vem do mapa Configurações → Portal.
+  const [portalProfile, setPortalProfile] = useState(null)
+  useEffect(() => {
+    localPortalConfig().then((cfg) => setPortalProfile(cfg?.fia === id ? 'fia' : cfg?.pucrs === id ? 'pucrs' : null))
+  }, [id])
   const goals = useLiveQuery(() => db.goals.where('course_id').equals(id).toArray(), [id], [])
   const progress = useLiveQuery(() => weeklyGoalProgress(), [], [])
   const sessions = useLiveQuery(
@@ -140,6 +147,16 @@ export default function CourseDetail({ id, onClose }) {
           </PressableScale>
         ))}
       </div>
+
+      {/* Portal do curso inteiro: atualizar progresso / buscar arquivos de todas
+          as disciplinas de uma vez (o assistir fica por disciplina). */}
+      {portalProfile && (
+        <PortalPanel
+          profile={portalProfile}
+          title={`Portal — curso inteiro (${profileLabel(portalProfile)})`}
+          notify={notify}
+        />
+      )}
 
       {/* Disciplinas do programa */}
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>

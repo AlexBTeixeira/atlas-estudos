@@ -107,9 +107,15 @@ export default function DisciplineDetail({ id, onClose }) {
         </div>
       )}
 
-      {/* Portal: leitura do progresso + agentes (só quando a disciplina está ligada ao portal) */}
+      {/* Portal: progresso + arquivos + registrar tempo (só quando a disciplina está ligada ao portal) */}
       {profile && (
-        <PortalPanel discipline={disc} profileLabel={profileLabel(profile)} notify={notify} />
+        <PortalPanel
+          disciplineId={disc.id}
+          profile={profile}
+          title={`Portal — ${profileLabel(profile)}`}
+          allowAssistir
+          notify={notify}
+        />
       )}
 
       {/* Aulas do portal */}

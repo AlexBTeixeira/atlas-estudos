@@ -35,7 +35,7 @@ export const STALE_MS = 3 * 60 * 1000
 /** Agente sem contato há mais que isto aparece como offline. */
 export const ONLINE_MS = 75 * 1000
 
-const KINDS = new Set(['sync', 'assistir'])
+const KINDS = new Set(['sync', 'files', 'assistir'])
 const ACTIVE = "('fila','rodando')"
 
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString()
@@ -91,27 +91,43 @@ export async function createJob(env: DisciplinesEnv, j: any) {
 
   let profile: Profile | null = isProfile(j?.profile) ? j.profile : null
   const disciplineId: string | null = j?.discipline_id || null
+  // Opções vindas do app (velocidade/do-zero para o assistir, quais arquivos
+  // para o files). O número da disciplina viaja aqui para o agente — que lê o
+  // portal por número, não pelo id do Atlas.
+  const options: any = { ...parseJson(j?.options, {}) }
   if (disciplineId) {
-    const d: any = await env.DB.prepare('SELECT id, portal_key FROM disciplines WHERE id = ?').bind(disciplineId).first()
+    const d: any = await env.DB.prepare('SELECT id, portal_key, number FROM disciplines WHERE id = ?').bind(disciplineId).first()
     if (!d) throw userError('Disciplina não encontrada no servidor.', 422)
     const p = String(d.portal_key || '').split(':')[0]
     if (isProfile(p)) profile = p
+    const num = d.number ?? Number(String(d.portal_key || '').split(':')[1])
+    if (Number.isFinite(Number(num))) options.discipline_number = Number(num)
   }
   if (!profile) throw userError('Informe o perfil (fia ou pucrs).', 422)
+  // O assistir escreve tempo no portal e roda por horas: exige uma disciplina
+  // escolhida (assistir "o curso todo" de um botão seria uma sessão sem fim).
+  if (kind === 'assistir' && !disciplineId) {
+    throw userError('Para registrar tempo, escolha uma disciplina específica.', 422)
+  }
 
   const target = j?.target_agent_id ? String(j.target_agent_id) : null
 
-  // Uma leitura por perfil já basta: se já há uma na fila ou rodando, aproveita.
+  // Deduplicação POR ESCOPO: uma tarefa do curso inteiro (sem disciplina) e uma
+  // de uma disciplina são coisas diferentes e podem coexistir na fila. Só é
+  // duplicata a tarefa de MESMO tipo, MESMO perfil e MESMO alvo (mesma
+  // disciplina, ou ambas o curso todo).
   const dup: any = await env.DB.prepare(
-    `SELECT id FROM portal_jobs WHERE status IN ${ACTIVE} AND kind = ? AND profile = ?`
-  ).bind(kind, profile).first()
-  if (dup) throw userError('Já existe uma leitura deste programa na fila ou em andamento.', 409)
+    `SELECT id FROM portal_jobs
+      WHERE status IN ${ACTIVE} AND kind = ? AND profile = ?
+        AND IFNULL(discipline_id,'') = IFNULL(?,'')`
+  ).bind(kind, profile, disciplineId).first()
+  if (dup) throw userError('Já existe uma tarefa igual (mesmo tipo e alvo) na fila ou em andamento.', 409)
 
   const now = nowISO()
   await env.DB.prepare(
     `INSERT INTO portal_jobs (id,profile,kind,discipline_id,options,target_agent_id,status,created_at,updated_at)
      VALUES (?,?,?,?,?,?,'fila',?,?)`
-  ).bind(id, profile, kind, disciplineId, '{}', target, now, now).run()
+  ).bind(id, profile, kind, disciplineId, JSON.stringify(options), target, now, now).run()
   return hydrateJob(await env.DB.prepare('SELECT * FROM portal_jobs WHERE id = ?').bind(id).first())
 }
 
@@ -121,7 +137,7 @@ export async function listJobs(env: DisciplinesEnv, { disciplineId }: { discipli
     const d: any = await env.DB.prepare('SELECT portal_key FROM disciplines WHERE id = ?').bind(disciplineId).first()
     const profile = String(d?.portal_key || '').split(':')[0]
     jobsQ = env.DB.prepare(
-      `SELECT * FROM portal_jobs WHERE discipline_id = ? OR (kind='sync' AND profile = ?)
+      `SELECT * FROM portal_jobs WHERE discipline_id = ? OR (discipline_id IS NULL AND profile = ?)
        ORDER BY CASE WHEN status IN ${ACTIVE} THEN 0 ELSE 1 END, created_at DESC LIMIT 15`
     ).bind(disciplineId, isProfile(profile) ? profile : '')
   } else {

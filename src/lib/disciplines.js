@@ -188,6 +188,19 @@ export function parseVtt(text) {
 // ---------------------------------------------------------------- fila do portal
 
 export const JOB_STATUS_LABEL = {
-  fila: 'Na fila', rodando: 'Lendo o portal', concluida: 'Concluída', falhou: 'Falhou', cancelada: 'Cancelada'
+  fila: 'Na fila', rodando: 'Rodando', concluida: 'Concluída', falhou: 'Falhou', cancelada: 'Cancelada'
 }
 export const isActiveJob = (j) => j?.status === 'fila' || j?.status === 'rodando'
+
+/** O que cada tarefa do portal faz (o agente executa por tipo). */
+export const JOB_KIND_LABEL = { sync: 'Progresso', files: 'Arquivos', assistir: 'Registrar tempo' }
+export const jobKindLabel = (k) => JOB_KIND_LABEL[k] || 'Tarefa'
+
+/** Resumo curto do resultado de uma tarefa (vem no progress.resumo ao concluir). */
+export function jobResumoLabel(r) {
+  if (!r || typeof r !== 'object') return ''
+  if (r.enviados != null) return `${r.enviados} arquivo(s)${r.duplicados ? ` · ${r.duplicados} já existiam` : ''}${r.erros ? ` · ${r.erros} falhas` : ''}`
+  if (r.creditado_s != null) return `${Math.round((r.creditado_s || 0) / 60)} min creditados · ${r.partes || 0} parte(s)`
+  if (r.lessons != null || r.disciplines_matched != null) return `${r.lessons || 0} aula(s) lidas`
+  return ''
+}
