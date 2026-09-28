@@ -91,6 +91,29 @@ export function lessonStats(lessons) {
   return { duration, registered, ratio: duration ? registered / duration : 0, videos, done }
 }
 
+/**
+ * Estimativa de tempo REAL do "registrar tempo" (assistir), espelhando o
+ * `Watcher.estimar_segundos_reais` do agente: a reprodução é pausada em tempo
+ * real, então só conta o que ainda falta assistir de cada parte, dividido pela
+ * velocidade. Partes já com ≥95% são puladas (a menos de `doZero`). Usa o ponto
+ * médio da faixa de parada [95%, 99.9%] como alvo, igual ao agente.
+ */
+export function assistirEstimateSeconds(lessons, { velocidade = 2, doZero = false } = {}) {
+  const TARGET = (0.95 + 0.999) / 2
+  const v = velocidade > 0 ? velocidade : 1
+  let total = 0
+  for (const l of lessons || []) {
+    for (const p of parseParts(l)) {
+      const dur = p.duracao_s
+      if (!dur) continue
+      const pos = doZero ? 0 : Math.min(p.posicao_s || 0, dur)
+      if (!doZero && pos >= dur * DONE_RATIO) continue // já assistida
+      total += Math.max(dur * TARGET - pos, 0) / v
+    }
+  }
+  return total
+}
+
 /** 5025 → '1h 23min' (sem segundos: é leitura de painel, não cronômetro). */
 export function hoursLabel(seconds) {
   const s = Math.max(0, Math.round(seconds || 0))

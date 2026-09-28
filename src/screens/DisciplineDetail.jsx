@@ -114,6 +114,7 @@ export default function DisciplineDetail({ id, onClose }) {
           profile={profile}
           title={`Portal — ${profileLabel(profile)}`}
           allowAssistir
+          lessons={lessons || []}
           notify={notify}
         />
       )}

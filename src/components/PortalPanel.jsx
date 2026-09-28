@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client.js'
-import { JOB_STATUS_LABEL, isActiveJob, jobKindLabel, jobResumoLabel } from '../lib/disciplines.js'
+import { JOB_STATUS_LABEL, isActiveJob, jobKindLabel, jobResumoLabel, assistirEstimateSeconds, hoursLabel } from '../lib/disciplines.js'
 import { PressableScale, MetaLabel } from './primitives.jsx'
 
 /**
@@ -16,7 +16,7 @@ import { PressableScale, MetaLabel } from './primitives.jsx'
  * de um clique seria uma sessão sem fim. O polling só roda enquanto a tela está
  * aberta E há tarefa ativa — não fica batendo no Worker à toa.
  */
-export default function PortalPanel({ disciplineId = null, profile, title, allowAssistir = false, notify }) {
+export default function PortalPanel({ disciplineId = null, profile, title, allowAssistir = false, lessons = [], notify }) {
   const [data, setData] = useState(null) // { jobs, agents, config }
   const [busy, setBusy] = useState(false)
   const [assistOpen, setAssistOpen] = useState(false)
@@ -104,21 +104,37 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
       )}
 
       {/* Opções do "registrar tempo" (assistir) */}
-      {!active && allowAssistir && assistOpen && (
-        <div className="card card-pad" style={{ marginTop: 'var(--space-sm)' }}>
-          <MetaLabel style={{ display: 'block', marginBottom: 6 }}>Velocidade</MetaLabel>
-          <div style={{ display: 'flex', gap: 'var(--space-xs)', marginBottom: 'var(--space-sm)' }}>
-            {[1, 1.5, 2, 3].map((v) => (
-              <PressableScale key={v} onClick={() => setVelocidade(v)} className="chip" data-active={velocidade === v}>{v}x</PressableScale>
-            ))}
+      {!active && allowAssistir && assistOpen && (() => {
+        const est = assistirEstimateSeconds(lessons, { velocidade, doZero })
+        return (
+          <div className="card card-pad" style={{ marginTop: 'var(--space-sm)' }}>
+            <MetaLabel style={{ display: 'block', marginBottom: 6 }}>Velocidade</MetaLabel>
+            <div style={{ display: 'flex', gap: 'var(--space-xs)', marginBottom: 'var(--space-sm)' }}>
+              {[1, 1.5, 2, 3].map((v) => (
+                <PressableScale key={v} onClick={() => setVelocidade(v)} className="chip" data-active={velocidade === v}>{v}x</PressableScale>
+              ))}
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-sm)', marginBottom: 'var(--space-sm)', cursor: 'pointer' }}>
+              <input type="checkbox" checked={doZero} onChange={(e) => setDoZero(e.target.checked)} />
+              <span className="t-body">Reassistir do zero (ignora a posição já salva)</span>
+            </label>
+            {/* Estimativa de tempo REAL: a reprodução é pausada em tempo real, um
+                vídeo por vez, então leva de verdade ~esse tanto. */}
+            <div className="card card-pad" style={{ marginBottom: 'var(--space-sm)', background: 'var(--surface-muted)' }}>
+              {est > 0 ? (
+                <MetaLabel style={{ margin: 0 }}>
+                  TEMPO ESTIMADO ~{hoursLabel(est)} A {velocidade}× · UM VÍDEO POR VEZ, EM SEQUÊNCIA
+                </MetaLabel>
+              ) : (
+                <MetaLabel style={{ margin: 0 }}>
+                  {(lessons || []).length ? 'TUDO JÁ REGISTRADO NESTA DISCIPLINA' : 'ATUALIZE O PROGRESSO PRIMEIRO PARA ESTIMAR O TEMPO'}
+                </MetaLabel>
+              )}
+            </div>
+            <PressableScale onClick={startAssistir} className="btn btn-ghost btn-block" disabled={busy}>Começar a registrar</PressableScale>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-sm)', marginBottom: 'var(--space-sm)', cursor: 'pointer' }}>
-            <input type="checkbox" checked={doZero} onChange={(e) => setDoZero(e.target.checked)} />
-            <span className="t-body">Reassistir do zero (ignora a posição já salva)</span>
-          </label>
-          <PressableScale onClick={startAssistir} className="btn btn-ghost btn-block" disabled={busy}>Começar a registrar</PressableScale>
-        </div>
-      )}
+        )
+      })()}
 
       {/* Tarefa ao vivo / última */}
       {job && (
