@@ -22,6 +22,9 @@
     "db:migrate4:remote": "wrangler d1 execute atlas-estudos --file=worker/migrations/0004_places.sql --remote --config=worker/wrangler.toml",
     "db:migrate5": "wrangler d1 execute atlas-estudos --file=worker/migrations/0005_places_companions_subtypes.sql --config=worker/wrangler.toml",
     "db:migrate5:remote": "wrangler d1 execute atlas-estudos --file=worker/migrations/0005_places_companions_subtypes.sql --remote --config=worker/wrangler.toml",
+    "db:migrate6": "wrangler d1 execute atlas-estudos --file=worker/migrations/0006_disciplines.sql --config=worker/wrangler.toml",
+    "db:migrate6:remote": "wrangler d1 execute atlas-estudos --file=worker/migrations/0006_disciplines.sql --remote --config=worker/wrangler.toml",
+    "vault:import": "node scripts/vault-import.mjs",
     "db:reset": "wrangler d1 execute atlas-estudos --file=scripts/reset-db.sql --config=worker/wrangler.toml",
     "db:reset:remote": "wrangler d1 execute atlas-estudos --file=scripts/reset-db.sql --remote --config=worker/wrangler.toml"
   },

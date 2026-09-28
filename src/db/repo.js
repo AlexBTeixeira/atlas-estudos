@@ -3,6 +3,7 @@ import { api, enqueue, flushOutbox, outboxSnapshot } from '../api/client.js'
 import { recomputeGamification } from '../lib/gamification.js'
 import { placeholderIds } from '../lib/images.js'
 import { pullReview, deleteReviewItemsOfNote } from './review-repo.js'
+import { pullDisciplines } from './discipline-repo.js'
 
 /**
  * Repositório local-first: toda escrita grava no IndexedDB (instantâneo, offline)
@@ -63,6 +64,9 @@ export async function pullFromServer() {
     // Revisão desce depois das notas: os itens referenciam `note_id` no D1
     // (FK com ON DELETE CASCADE) e a ordem evita item órfão no Dexie.
     await pullReview()
+    // Disciplinas por último e tolerante a falha: num D1 sem a migração 0006 o
+    // bundle devolve 422, e isso não pode derrubar a descida do resto.
+    await pullDisciplines()
 
     await recomputeGamification()
     return {
@@ -125,12 +129,14 @@ export async function findOrphans() {
  * Devolve a contagem reenviada.
  */
 export async function pushAllToServer() {
-  const [courses, goals, notes, sessions, tasks, reviewItems, reviewLogs] = await Promise.all([
+  const [courses, goals, notes, sessions, tasks, reviewItems, reviewLogs, disciplines] = await Promise.all([
     db.courses.toArray(), db.goals.toArray(), db.notes.toArray(), db.study_sessions.toArray(), db.tasks.toArray(),
-    db.review_items.toArray(), db.review_logs.toArray()
+    db.review_items.toArray(), db.review_logs.toArray(), db.disciplines.toArray()
   ])
   for (const c of courses) await enqueue('course', 'upsert', c, c.id)
   for (const g of goals) await enqueue('goal', 'upsert', g, g.id)
+  // Disciplinas dependem do curso (FK) e antecedem notas/tarefas que apontam para elas.
+  for (const d of disciplines) await enqueue('discipline', 'upsert', d, d.id)
   for (const n of notes) await enqueue('note', 'upsert', n, n.id)
   for (const s of sessions) await enqueue('session', 'upsert', s, s.id)
   for (const t of tasks) await enqueue('task', 'upsert', t, t.id)
@@ -218,6 +224,8 @@ export async function saveNote(partial) {
   const row = {
     id,
     course_id: partial.course_id ?? cur?.course_id ?? null,
+    // `undefined` preserva; `null` explícito solta a nota da disciplina.
+    discipline_id: partial.discipline_id !== undefined ? partial.discipline_id : (cur?.discipline_id ?? null),
     title: (partial.title ?? cur?.title ?? 'Sem título') || 'Sem título',
     original_text: partial.original_text ?? cur?.original_text ?? '',
     enriched_text: partial.enriched_text ?? cur?.enriched_text ?? null,
@@ -299,12 +307,13 @@ export async function deleteNote(id) {
 
 // ---------------- Tarefas (datas-limite / Agenda) ----------------
 export async function createTask({
-  title, course_id = null, kind = null, due_date = null, priority = 'media', notes = null
+  title, course_id = null, discipline_id = null, kind = null, due_date = null, priority = 'media', notes = null
 }) {
   const row = {
     id: uid(),
     title: (title || '').trim() || 'Sem título',
     course_id: course_id || null,
+    discipline_id: discipline_id || null,
     kind: kind || null,
     due_date: due_date || null,
     priority: priority || 'media',
@@ -355,9 +364,9 @@ async function persistSession(row) {
   return row
 }
 
-export async function startSession(course_id, note_id = null, pomodoro = 'off') {
+export async function startSession(course_id, note_id = null, pomodoro = 'off', discipline_id = null) {
   const row = {
-    id: uid(), course_id, status: 'running',
+    id: uid(), course_id, discipline_id: discipline_id || null, status: 'running',
     started_at: nowISO(), ended_at: null,
     focus_seconds: 0, last_resumed_at: nowISO(),
     note_id: note_id || null, pomodoro, created_at: nowISO()
@@ -406,11 +415,12 @@ export async function completeSession(id, note_id = null) {
  * Use para "começar do zero" — combine com o reset do D1 (npm run db:reset[:remote]).
  */
 export async function wipeLocalData() {
-  await db.transaction('rw', db.courses, db.goals, db.study_sessions, db.notes, db.achievements, db.outbox, db.gamification, db.note_images, db.tasks, db.review_items, db.review_logs, async () => {
+  await db.transaction('rw', [db.courses, db.goals, db.study_sessions, db.notes, db.achievements, db.outbox, db.gamification, db.note_images, db.tasks, db.review_items, db.review_logs, db.disciplines, db.discipline_lessons, db.files], async () => {
     await Promise.all([
       db.courses.clear(), db.goals.clear(), db.study_sessions.clear(),
       db.notes.clear(), db.achievements.clear(), db.outbox.clear(), db.note_images.clear(), db.tasks.clear(),
-      db.review_items.clear(), db.review_logs.clear()
+      db.review_items.clear(), db.review_logs.clear(),
+      db.disciplines.clear(), db.discipline_lessons.clear(), db.files.clear()
     ])
     await db.gamification.put({ id: 1, xp_total: 0, streak_count: 0, streak_last_day: null, updated_at: nowISO() })
   })

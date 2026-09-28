@@ -71,13 +71,14 @@ export async function pullReview() {
 
 /** Normaliza um item vindo da IA ou do formulário manual para o formato do banco. */
 function makeItem(
-  { note_id = null, course_id = null, kind, front, back = null, options = [], answer_index = null, source = 'ia' },
+  { note_id = null, course_id = null, discipline_id = null, kind, front, back = null, options = [], answer_index = null, source = 'ia' },
   todayKey
 ) {
   return {
     id: uid(),
     note_id,
     course_id,
+    discipline_id,
     kind: kind === 'question' ? 'question' : 'flashcard',
     front: String(front || '').trim(),
     back: back != null ? String(back).trim() : null,
@@ -120,6 +121,7 @@ export async function generateReviewForNote(note, { replace = false } = {}) {
         {
           note_id: note.id,
           course_id: note.course_id || null,
+          discipline_id: note.discipline_id || null,
           kind: 'question',
           front: q.front,
           back: q.back,
@@ -131,7 +133,7 @@ export async function generateReviewForNote(note, { replace = false } = {}) {
     ),
     ...(draft.flashcards || []).map((f) =>
       makeItem(
-        { note_id: note.id, course_id: note.course_id || null, kind: 'flashcard', front: f.front, back: f.back },
+        { note_id: note.id, course_id: note.course_id || null, discipline_id: note.discipline_id || null, kind: 'flashcard', front: f.front, back: f.back },
         todayKey
       )
     )
@@ -266,12 +268,17 @@ export async function deleteReviewItemsOfNote(noteId) {
   for (const r of rows) await enqueue('review_item', 'upsert', { id: r.id, _deleted: true }, r.id)
 }
 
-/** Mantém `course_id` do item alinhado ao da nota (a pessoa pode revincular depois). */
-export async function syncItemsCourse(noteId, courseId) {
+/**
+ * Mantém `course_id` (e `discipline_id`, quando informado) do item alinhado ao
+ * da nota — a pessoa pode revincular depois. `disciplineId` ausente = não mexe.
+ */
+export async function syncItemsCourse(noteId, courseId, disciplineId) {
   const rows = await db.review_items.where('note_id').equals(noteId).toArray()
   for (const r of rows) {
-    if ((r.course_id || null) === (courseId || null)) continue
-    await updateReviewItem(r.id, { course_id: courseId || null })
+    const patch = {}
+    if ((r.course_id || null) !== (courseId || null)) patch.course_id = courseId || null
+    if (disciplineId !== undefined && (r.discipline_id || null) !== (disciplineId || null)) patch.discipline_id = disciplineId || null
+    if (Object.keys(patch).length) await updateReviewItem(r.id, patch)
   }
 }
 

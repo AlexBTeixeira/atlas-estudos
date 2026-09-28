@@ -3,6 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db.js'
 import { createGoal, deleteGoal, updateGoal, archiveCourse, updateCourse, createTask, updateTask, toggleTaskDone, deleteTask } from '../db/repo.js'
 import { weeklyGoalProgress } from '../lib/gamification.js'
+import { saveDiscipline } from '../db/discipline-repo.js'
+import { compareDisciplines, disciplineName, lessonStats } from '../lib/disciplines.js'
 import { formatDuration, relativeFromNow } from '../lib/time.js'
 import { kindLabel, statusLabel, normalizeUrl, COURSE_STATUSES } from '../lib/courses.js'
 import { dueMetaLabel, compareTasks, taskKindLabel } from '../lib/tasks.js'
@@ -12,11 +14,12 @@ import CategoryGlyph from '../components/CategoryGlyph.jsx'
 import ProgressRing from '../components/ProgressRing.jsx'
 import Sheet from '../components/Sheet.jsx'
 import CourseForm from './CourseForm.jsx'
+import DisciplineForm from './DisciplineForm.jsx'
 import TaskForm from './TaskForm.jsx'
 import Overlay from '../components/Overlay.jsx'
 
 export default function CourseDetail({ id, onClose }) {
-  const { openNote, goSession } = useApp()
+  const { openNote, goSession, openDiscipline } = useApp()
   const course = useLiveQuery(() => db.courses.get(id), [id])
   const goals = useLiveQuery(() => db.goals.where('course_id').equals(id).toArray(), [id], [])
   const progress = useLiveQuery(() => weeklyGoalProgress(), [], [])
@@ -29,10 +32,23 @@ export default function CourseDetail({ id, onClose }) {
     [id], []
   )
   const tasks = useLiveQuery(() => db.tasks.where('course_id').equals(id).toArray(), [id], [])
+  const disciplines = useLiveQuery(() => db.disciplines.where('course_id').equals(id).toArray(), [id], [])
+  const allLessons = useLiveQuery(() => db.disciplines.where('course_id').equals(id).toArray().then(async (ds) => {
+    const map = {}
+    for (const d of ds) map[d.id] = await db.discipline_lessons.where('discipline_id').equals(d.id).toArray()
+    return map
+  }), [id], {})
+  const disciplineNotes = useLiveQuery(async () => {
+    const rows = await db.notes.where('course_id').equals(id).toArray()
+    const byDisc = {}
+    for (const n of rows) if (n.discipline_id) byDisc[n.discipline_id] = (byDisc[n.discipline_id] || 0) + 1
+    return byDisc
+  }, [id], {})
 
   const [sheet, setSheet] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [taskFormOpen, setTaskFormOpen] = useState(false)
+  const [discFormOpen, setDiscFormOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
   const [editingGoal, setEditingGoal] = useState(null) // meta em edição (null = nova)
   const [kind, setKind] = useState('minutes_per_week')
@@ -124,6 +140,33 @@ export default function CourseDetail({ id, onClose }) {
           </PressableScale>
         ))}
       </div>
+
+      {/* Disciplinas do programa */}
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <h2 className="t-sectionTitle" style={{ margin: '0 0 var(--space-sm)' }}>Disciplinas</h2>
+        <PressableScale onClick={() => setDiscFormOpen(true)} className="chip">+ Disciplina</PressableScale>
+      </div>
+      {(disciplines?.length ?? 0) === 0 ? (
+        <p className="t-body tsec" style={{ marginBottom: 'var(--space-lg)' }}>Nenhuma disciplina neste programa.</p>
+      ) : (
+        <div className="disc-grid" style={{ marginBottom: 'var(--space-lg)' }}>
+          {disciplines.slice().sort(compareDisciplines).map((d) => {
+            const st = lessonStats(allLessons?.[d.id] || [])
+            const nCount = disciplineNotes?.[d.id] || 0
+            return (
+              <PressableScale as="div" key={d.id} onClick={() => openDiscipline(d.id)} className="card interactive card-pad disc-card">
+                {d.number != null && <span className="disc-num">DISCIPLINA {String(d.number).padStart(2, '0')}</span>}
+                <div className="t-bodyEmphasis" style={{ overflowWrap: 'anywhere' }}>{d.title}</div>
+                <div className="disc-flags">
+                  <span className="disc-flag" data-on={nCount ? '' : undefined}>{nCount ? `${nCount} nota${nCount > 1 ? 's' : ''}` : 'sem nota'}</span>
+                  {st.videos > 0 && <span className="disc-flag" data-on={st.ratio >= 0.75 ? '' : undefined}>{Math.round(st.ratio * 100)}% vídeo</span>}
+                </div>
+                {st.videos > 0 && <div className="meter" data-met={st.ratio >= 0.75 ? '' : undefined}><span style={{ width: `${Math.round(st.ratio * 100)}%` }} /></div>}
+              </PressableScale>
+            )
+          })}
+        </div>
+      )}
 
       {/* Metas */}
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
@@ -251,6 +294,12 @@ export default function CourseDetail({ id, onClose }) {
           </div>
         )}
       </Sheet>
+
+      <DisciplineForm
+        open={discFormOpen}
+        onClose={() => setDiscFormOpen(false)}
+        onSubmit={(values) => saveDiscipline({ course_id: id, ...values })}
+      />
 
       <CourseForm
         open={editOpen}

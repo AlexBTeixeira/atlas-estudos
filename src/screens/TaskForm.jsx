@@ -5,25 +5,32 @@ import Sheet from '../components/Sheet.jsx'
 import CategoryGlyph from '../components/CategoryGlyph.jsx'
 import { MetaLabel, PressableScale, Field, inputStyle } from '../components/primitives.jsx'
 import { TASK_KINDS, TASK_PRIORITIES } from '../lib/tasks.js'
+import { compareDisciplines, disciplineName } from '../lib/disciplines.js'
 
 /**
  * Formulário de tarefa (criar e editar). Sheet → no desktop vira modal centralizado.
  * Vincula a um curso (opcional), define data-limite, tipo, prioridade e observações.
  * Em edição, expõe concluir/reabrir e apagar. Distinção por FORMA/texto, nunca cor.
  */
-const EMPTY = { title: '', course_id: '', kind: '', due_date: '', priority: 'media', notes: '' }
+const EMPTY = { title: '', course_id: '', discipline_id: '', kind: '', due_date: '', priority: 'media', notes: '' }
 
-export default function TaskForm({ open, onClose, initial, defaultDate = '', defaultCourseId = '', onSubmit, onToggleDone, onDelete }) {
+export default function TaskForm({ open, onClose, initial, defaultDate = '', defaultCourseId = '', defaultDisciplineId = '', onSubmit, onToggleDone, onDelete }) {
   const courses = useLiveQuery(() => db.courses.filter((c) => !c.archived).toArray(), [], [])
   const [v, setV] = useState(EMPTY)
   const editing = !!initial
+
+  // Disciplinas do curso escolhido (o vínculo só faz sentido dentro de um curso).
+  const disciplines = useLiveQuery(
+    () => (v.course_id ? db.disciplines.where('course_id').equals(v.course_id).toArray() : Promise.resolve([])),
+    [v.course_id], []
+  )
 
   // Reidrata ao abrir (criação parte do vazio + defaults; edição parte da tarefa).
   useEffect(() => {
     if (!open) return
     if (initial) setV({ ...EMPTY, ...sanitize(initial) })
-    else setV({ ...EMPTY, due_date: defaultDate || '', course_id: defaultCourseId || '' })
-  }, [open, initial, defaultDate, defaultCourseId])
+    else setV({ ...EMPTY, due_date: defaultDate || '', course_id: defaultCourseId || '', discipline_id: defaultDisciplineId || '' })
+  }, [open, initial, defaultDate, defaultCourseId, defaultDisciplineId])
 
   const set = (k) => (e) => setV((s) => ({ ...s, [k]: e.target.value }))
   const valid = v.title.trim().length > 0
@@ -34,6 +41,7 @@ export default function TaskForm({ open, onClose, initial, defaultDate = '', def
       ...v,
       title: v.title.trim(),
       course_id: v.course_id || null,
+      discipline_id: (v.course_id && v.discipline_id) || null,
       kind: v.kind || null,
       due_date: v.due_date || null,
       notes: v.notes.trim() || null
@@ -61,7 +69,7 @@ export default function TaskForm({ open, onClose, initial, defaultDate = '', def
           {courses.map((c) => (
             <PressableScale
               key={c.id}
-              onClick={() => setV((st) => ({ ...st, course_id: c.id }))}
+              onClick={() => setV((st) => ({ ...st, course_id: c.id, discipline_id: '' }))}
               className="chip chip-wrap" data-active={v.course_id === c.id}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
@@ -70,6 +78,26 @@ export default function TaskForm({ open, onClose, initial, defaultDate = '', def
             </PressableScale>
           ))}
         </div>
+
+        {v.course_id && (disciplines?.length ?? 0) > 0 && (
+          <>
+            <span className="t-label tsec" style={{ display: 'block', marginBottom: 8 }}>Disciplina</span>
+            <div style={{ display: 'flex', gap: 'var(--space-xs)', flexWrap: 'wrap', marginBottom: 'var(--space-md)' }}>
+              <PressableScale onClick={() => setV((st) => ({ ...st, discipline_id: '' }))} className="chip" data-active={!v.discipline_id}>
+                Nenhuma
+              </PressableScale>
+              {disciplines.slice().sort(compareDisciplines).map((d) => (
+                <PressableScale
+                  key={d.id}
+                  onClick={() => setV((st) => ({ ...st, discipline_id: d.id }))}
+                  className="chip chip-wrap" data-active={v.discipline_id === d.id}
+                >
+                  {disciplineName(d)}
+                </PressableScale>
+              ))}
+            </div>
+          </>
+        )}
 
         <Field label="Data de entrega" style={{ marginBottom: 'var(--space-md)' }}>
           <input value={v.due_date} onChange={set('due_date')} type="date" style={inputStyle} />

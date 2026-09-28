@@ -26,11 +26,23 @@ database_id = "d24d36d9-0c88-44ed-a6f0-55f8d6ac2716"
 binding = "PHOTOS"
 bucket_name = "atlas-fotos"
 
+# R2 — arquivos das disciplinas (slides, e-books, legendas). REUSA o mesmo bucket
+# das fotos: o plano gratuito da 10 GB de armazenamento TOTAL na conta (nao "um
+# bucket so"), e nao ha colisao de chave — fotos usam o prefixo `places/...` e os
+# arquivos, `files/...`. Se um dia quiser separar (limites/ciclo de vida), crie
+# `atlas-arquivos` e troque o bucket_name abaixo.
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "atlas-fotos"
+
 # Segredos (NUNCA versionar). Configure com:
 #   wrangler secret put GEMINI_API_KEY
 #   wrangler secret put ANTHROPIC_API_KEY   # Claude (Haiku 4.5). Necessário p/ usar o provedor "claude".
 #   wrangler secret put NOTION_API_KEY
 #   wrangler secret put APP_ACCESS_TOKEN   # trava /api: exige Bearer/cookie igual a este token
+#   (RUNNER_TOKEN é OPCIONAL: o agente do portal usa o próprio APP_ACCESS_TOKEN.
+#    Configure-o só se quiser um token separado, de escopo menor — /api/portal/agent/* —
+#    na máquina do agente; nesse caso vai no .env do pos como ATLAS_TOKEN.)
 #   wrangler secret put GOOGLE_MAPS_API_KEY # busca de lugares (Places API New). Opcional:
 #                                           # sem ela, todo o resto de Lugares funciona;
 #                                           # so o preenchimento automatico fica indisponivel.

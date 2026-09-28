@@ -15,6 +15,7 @@ import Notes from './screens/Notes.jsx'
 import Graph from './screens/Graph.jsx'
 import Review from './screens/Review.jsx'
 import NoteDetail from './screens/NoteDetail.jsx'
+import DisciplineDetail from './screens/DisciplineDetail.jsx'
 import Settings from './screens/Settings.jsx'
 import GeneralSettings from './screens/GeneralSettings.jsx'
 
@@ -92,8 +93,9 @@ function EstudosApp() {
         {needsAuth && <AuthBanner onResolve={openSettings} />}
         <Active />
 
-        {overlay?.type === 'course' && <CourseDetail id={overlay.id} onClose={closeOverlay} />}
-        {overlay?.type === 'note' && <NoteDetail id={overlay.id} onClose={closeOverlay} />}
+        {overlay?.type === 'course' && <CourseDetail key={overlay.id} id={overlay.id} onClose={closeOverlay} />}
+        {overlay?.type === 'discipline' && <DisciplineDetail key={overlay.id} id={overlay.id} onClose={closeOverlay} />}
+        {overlay?.type === 'note' && <NoteDetail key={overlay.id} id={overlay.id} onClose={closeOverlay} />}
       </main>
 
       <TabBar active={navTab} onChange={setTab} tabs={NAV_TABS} />

@@ -6,6 +6,8 @@
 import { enrichText, generateTags, generateTitle, summarizeWeek, providerKeyMissing, generateReviewItems } from './ai'
 import * as notion from './notion'
 import * as places from './places'
+import * as disciplines from './disciplines'
+import * as portal from './portal'
 
 interface Env {
   DB: D1Database
@@ -23,6 +25,9 @@ interface Env {
   // ---- Lugares (segundo app do hub) ----
   PHOTOS?: R2Bucket         // bucket das fotos dos lugares (bytes; o D1 guarda só o metadado)
   GOOGLE_MAPS_API_KEY?: string // Worker Secret — busca de lugares no Google Places
+  // ---- Disciplinas / portal ----
+  FILES?: R2Bucket          // bucket dos arquivos das disciplinas (PDF, legendas…)
+  RUNNER_TOKEN?: string     // Worker Secret — token dos agentes locais (só /api/portal/agent/*)
 }
 
 const json = (data: unknown, status = 200) =>
@@ -87,6 +92,9 @@ function dbUserError(e: any): { message: string; status: number } | null {
   if (notNull) {
     return { message: `O campo obrigatório "${notNull[1]}" veio vazio neste registro.`, status: 422 }
   }
+  if (/UNIQUE constraint failed:\s*disciplines\.portal_key/i.test(m)) {
+    return { message: 'Já existe outra disciplina com este número neste programa.', status: 409 }
+  }
   if (/D1_TYPE_ERROR|Type .* not supported/i.test(m)) {
     return { message: 'Um campo deste registro está num formato que o banco não aceita.', status: 422 }
   }
@@ -101,7 +109,7 @@ function corsHeaders(req: Request, env: Env): Record<string, string> {
     : (origin || '*') // sem APP_ORIGIN: reflete a origem (dev). Configure APP_ORIGIN em produção.
   return {
     'Access-Control-Allow-Origin': allow,
-    'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+    'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Vary': 'Origin'
   }
@@ -114,17 +122,27 @@ function withCors(res: Response, cors: Record<string, string>): Response {
   return r
 }
 
-/** Portão de acesso. Se APP_ACCESS_TOKEN não estiver configurado, a API fica aberta (configure para travar). */
-function authorized(req: Request, env: Env): boolean {
-  const token = env.APP_ACCESS_TOKEN
-  if (!token) return true
+/**
+ * Portão de acesso. Devolve QUEM está chamando:
+ *  - 'app'    — o app (APP_ACCESS_TOKEN por Bearer ou cookie). Sem o segredo
+ *               configurado, a API fica aberta (dev) e todo mundo é 'app'.
+ *  - 'runner' — um agente local do portal (RUNNER_TOKEN). Só enxerga
+ *               /api/portal/agent/*: o token fica no .env de cada máquina e não
+ *               deve servir para ler notas nem apagar nada.
+ *  - null     — recusado.
+ */
+function authorized(req: Request, env: Env): 'app' | 'runner' | null {
   const auth = req.headers.get('Authorization') || ''
   const m = auth.match(/^Bearer\s+(.+)$/i)
-  if (m && safeEqual(m[1], token)) return true
+  const bearer = m ? m[1] : ''
+  if (bearer && env.RUNNER_TOKEN && safeEqual(bearer, env.RUNNER_TOKEN)) return 'runner'
+  const token = env.APP_ACCESS_TOKEN
+  if (!token) return 'app'
+  if (bearer && safeEqual(bearer, token)) return 'app'
   const cookie = req.headers.get('Cookie') || ''
   const cm = cookie.match(/(?:^|;\s*)atlas_token=([^;]+)/)
-  if (cm && safeEqual(decodeURIComponent(cm[1]), token)) return true
-  return false
+  if (cm && safeEqual(decodeURIComponent(cm[1]), token)) return 'app'
+  return null
 }
 
 /** Comparação em tempo constante (evita timing attack no token). */
@@ -185,7 +203,11 @@ export default {
     if (!url.pathname.startsWith('/api')) return env.ASSETS.fetch(req)
 
     // Portão de acesso: se APP_ACCESS_TOKEN estiver configurado, exige token válido.
-    if (!authorized(req, env)) return withCors(err('Não autorizado.', 401), cors)
+    const role = authorized(req, env)
+    if (!role) return withCors(err('Não autorizado.', 401), cors)
+    if (role === 'runner' && !url.pathname.startsWith('/api/portal/agent/')) {
+      return withCors(err('O token do agente só acessa /api/portal/agent/*.', 403), cors)
+    }
 
     const res = await routeApi(req, env, url).catch((e: any) => {
       console.error('API error:', e?.stack || e?.message || e)
@@ -219,6 +241,30 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         console.error('photo upload:', e?.stack || e?.message || e)
         return err('Não foi possível guardar a foto.', 500)
       }
+    }
+
+    // Arquivo de disciplina: mesmo motivo — o corpo são bytes e vai em STREAM
+    // direto para o R2 (um e-book de 30 MB não precisa passar inteiro pela memória).
+    const fileBytes = path.match(/^\/files\/([\w-]+)$/)
+    if (fileBytes && req.method === 'PUT') {
+      try {
+        return json(await disciplines.putFile(env, req, {
+          id: fileBytes[1],
+          disciplineId: url.searchParams.get('discipline_id') || '',
+          name: url.searchParams.get('name') || 'arquivo',
+          kind: url.searchParams.get('kind') || 'outro',
+          sha256: (url.searchParams.get('sha256') || '').toLowerCase() || null
+        }))
+      } catch (e: any) {
+        if (e?.userMessage) return err(e.userMessage, e.status || 400)
+        const ue = dbUserError(e)
+        if (ue) return err(ue.message, ue.status)
+        console.error('file upload:', e?.stack || e?.message || e)
+        return err('Não foi possível guardar o arquivo.', 500)
+      }
+    }
+    if (fileBytes && req.method === 'GET') {
+      return disciplines.getFile(env, req, fileBytes[1], url.searchParams.get('download') === '1')
     }
 
     const body = req.method !== 'GET' ? await req.json().catch(() => ({})) : {}
@@ -487,6 +533,42 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         return places.googlePhoto(env, name)
       }
 
+      // ---------------- Disciplinas + arquivos ----------------
+      if (path === '/disciplines/bundle' && req.method === 'GET') return json(await disciplines.bundle(env))
+      if (path === '/disciplines' && req.method === 'POST') return json(await disciplines.upsertDiscipline(env, body as any))
+      const discDel = path.match(/^\/disciplines\/([\w-]+)$/)
+      if (discDel && req.method === 'DELETE') return json(await disciplines.deleteDiscipline(env, discDel[1]))
+
+      const fileMatch = path.match(/^\/files\/([\w-]+)$/)
+      if (fileMatch && req.method === 'PATCH') return json(await disciplines.patchFile(env, fileMatch[1], body))
+      if (fileMatch && req.method === 'DELETE') return json(await disciplines.deleteFile(env, fileMatch[1]))
+
+      // ---------------- Portal (fila app → agentes locais) ----------------
+      if (path === '/portal/config' && req.method === 'GET') return json(await disciplines.getPortalConfig(env))
+      if (path === '/portal/config' && req.method === 'POST') return json(await disciplines.setPortalConfig(env, body as any))
+      if (path === '/portal/jobs' && req.method === 'GET') {
+        return json(await portal.listJobs(env, { disciplineId: url.searchParams.get('discipline_id') }))
+      }
+      if (path === '/portal/jobs' && req.method === 'POST') return json(await portal.createJob(env, body))
+      if (path === '/portal/jobs' && req.method === 'DELETE') return json(await portal.clearFinishedJobs(env))
+      const jobCancel = path.match(/^\/portal\/jobs\/([\w-]+)\/cancel$/)
+      if (jobCancel && req.method === 'POST') return json(await portal.cancelJob(env, jobCancel[1]))
+      const agentDel = path.match(/^\/portal\/agents\/([\w-]+)$/)
+      if (agentDel && req.method === 'DELETE') return json(await portal.forgetAgent(env, agentDel[1]))
+
+      // Rotas do agente local (aceitam o RUNNER_TOKEN)
+      if (path === '/portal/agent/hello' && req.method === 'POST') {
+        return json({ agent: await portal.agentHello(env, body), config: await disciplines.getPortalConfig(env) })
+      }
+      if (path === '/portal/agent/claim' && req.method === 'POST') return json(await portal.claimJob(env, body))
+      const agentJob = path.match(/^\/portal\/agent\/jobs\/([\w-]+)\/(progress|finish)$/)
+      if (agentJob && req.method === 'POST') {
+        return json(agentJob[2] === 'progress'
+          ? await portal.jobProgress(env, agentJob[1], body)
+          : await portal.finishJob(env, agentJob[1], body))
+      }
+      if (path === '/portal/agent/progress' && req.method === 'POST') return json(await portal.ingestProgress(env, body))
+
       // ---------------- Metas ----------------
       if (path === '/goals' && req.method === 'GET') {
         const { results } = await env.DB.prepare('SELECT * FROM goals WHERE active=1').all()
@@ -595,13 +677,13 @@ async function upsertGoal(env: Env, g: any) {
 async function upsertNote(env: Env, n: any) {
   if (n._deleted) { await env.DB.prepare('DELETE FROM notes WHERE id=?').bind(n.id).run(); return { ok: true } }
   await env.DB.prepare(
-    `INSERT INTO notes (id,course_id,title,original_text,enriched_text,tags,notion_page_id,notion_url,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, title=excluded.title,
+    `INSERT INTO notes (id,course_id,discipline_id,title,original_text,enriched_text,tags,notion_page_id,notion_url,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, discipline_id=excluded.discipline_id, title=excluded.title,
        original_text=excluded.original_text, enriched_text=excluded.enriched_text, tags=excluded.tags,
        notion_page_id=excluded.notion_page_id, notion_url=excluded.notion_url, updated_at=excluded.updated_at
      WHERE excluded.updated_at >= notes.updated_at`
-  ).bind(n.id || crypto.randomUUID(), n.course_id || null, n.title || 'Sem título', n.original_text || '',
+  ).bind(n.id || crypto.randomUUID(), n.course_id || null, n.discipline_id || null, n.title || 'Sem título', n.original_text || '',
     n.enriched_text || null, n.tags || '[]', n.notion_page_id || null, n.notion_url || null,
     n.created_at || nowISO(), n.updated_at || nowISO()).run()
   return n
@@ -609,14 +691,14 @@ async function upsertNote(env: Env, n: any) {
 async function upsertTask(env: Env, t: any) {
   if (t._deleted) { await env.DB.prepare('DELETE FROM tasks WHERE id=?').bind(t.id).run(); return { ok: true } }
   await env.DB.prepare(
-    `INSERT INTO tasks (id,course_id,title,notes,kind,due_date,priority,status,completed_at,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, title=excluded.title,
+    `INSERT INTO tasks (id,course_id,discipline_id,title,notes,kind,due_date,priority,status,completed_at,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, discipline_id=excluded.discipline_id, title=excluded.title,
        notes=excluded.notes, kind=excluded.kind, due_date=excluded.due_date, priority=excluded.priority,
        status=excluded.status, completed_at=excluded.completed_at, updated_at=excluded.updated_at
      WHERE excluded.updated_at >= tasks.updated_at`
   ).bind(
-    t.id || crypto.randomUUID(), t.course_id || null, t.title || 'Sem título', t.notes || null,
+    t.id || crypto.randomUUID(), t.course_id || null, t.discipline_id || null, t.title || 'Sem título', t.notes || null,
     t.kind || null, t.due_date || null, t.priority || 'media', t.status || 'pending',
     t.completed_at || null, t.created_at || nowISO(), t.updated_at || nowISO()
   ).run()
@@ -626,10 +708,10 @@ async function upsertReviewItem(env: Env, r: any) {
   if (r?._deleted) { await env.DB.prepare('DELETE FROM review_items WHERE id=?').bind(r.id).run(); return { ok: true } }
   await env.DB.prepare(
     `INSERT INTO review_items
-       (id,note_id,course_id,kind,front,back,options,answer_index,source,due_date,interval_days,ease,reps,lapses,last_grade,last_reviewed_at,state,suspended,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       (id,note_id,course_id,discipline_id,kind,front,back,options,answer_index,source,due_date,interval_days,ease,reps,lapses,last_grade,last_reviewed_at,state,suspended,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET
-       note_id=excluded.note_id, course_id=excluded.course_id, kind=excluded.kind,
+       note_id=excluded.note_id, course_id=excluded.course_id, discipline_id=excluded.discipline_id, kind=excluded.kind,
        front=excluded.front, back=excluded.back, options=excluded.options,
        answer_index=excluded.answer_index, source=excluded.source,
        due_date=excluded.due_date, interval_days=excluded.interval_days, ease=excluded.ease,
@@ -638,7 +720,7 @@ async function upsertReviewItem(env: Env, r: any) {
        suspended=excluded.suspended, updated_at=excluded.updated_at
      WHERE excluded.updated_at >= review_items.updated_at`
   ).bind(
-    r.id || crypto.randomUUID(), r.note_id || null, r.course_id || null, r.kind || 'flashcard',
+    r.id || crypto.randomUUID(), r.note_id || null, r.course_id || null, r.discipline_id || null, r.kind || 'flashcard',
     r.front || '', r.back || null, typeof r.options === 'string' ? r.options : JSON.stringify(r.options || []),
     r.answer_index ?? null, r.source || null, r.due_date || null, r.interval_days ?? 0, r.ease ?? 2.5,
     r.reps ?? 0, r.lapses ?? 0, r.last_grade ?? null, r.last_reviewed_at || null,
@@ -798,11 +880,11 @@ async function insertReviewLog(env: Env, l: any) {
 
 async function upsertSession(env: Env, s: any) {
   await env.DB.prepare(
-    `INSERT INTO study_sessions (id,course_id,status,started_at,ended_at,focus_seconds,note_id,created_at)
-     VALUES (?,?,?,?,?,?,?,?)
+    `INSERT INTO study_sessions (id,course_id,discipline_id,status,started_at,ended_at,focus_seconds,note_id,created_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET status=excluded.status, ended_at=excluded.ended_at,
-       focus_seconds=excluded.focus_seconds, note_id=excluded.note_id`
-  ).bind(s.id, s.course_id, s.status, s.started_at, s.ended_at || null, s.focus_seconds || 0, s.note_id || null, s.created_at || nowISO()).run()
+       focus_seconds=excluded.focus_seconds, note_id=excluded.note_id, discipline_id=excluded.discipline_id`
+  ).bind(s.id, s.course_id, s.discipline_id || null, s.status, s.started_at, s.ended_at || null, s.focus_seconds || 0, s.note_id || null, s.created_at || nowISO()).run()
   return s
 }
 async function sessionById(env: Env, id: string) {

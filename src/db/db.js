@@ -80,6 +80,25 @@ db.version(6).stores({
   place_subtypes: 'id, category, name, updated_at, created_at'
 })
 
+// v7: disciplinas dos programas (FIA, PUCRS). Espelha o D1 (migração 0006).
+//
+// `discipline_lessons` é o espelho do portal (quem escreve é o agente local) e
+// `files` guarda só o METADADO dos arquivos: os bytes ficam no R2 e são pedidos
+// sob demanda — o vault inteiro tem ~500 MB, que é justamente o volume que o
+// Safari despeja de uma origem.
+//
+// As quatro tabelas redeclaradas ganham o índice `discipline_id` (vínculo
+// opcional); as linhas existentes são preservadas.
+db.version(7).stores({
+  disciplines: 'id, course_id, number, portal_key, updated_at',
+  discipline_lessons: 'id, discipline_id, item_id',
+  files: 'id, discipline_id, course_id, kind, updated_at',
+  notes: 'id, course_id, discipline_id, updated_at, created_at',
+  tasks: 'id, course_id, discipline_id, due_date, status, updated_at, created_at',
+  study_sessions: 'id, course_id, discipline_id, status, started_at, created_at',
+  review_items: 'id, note_id, course_id, discipline_id, kind, due_date, state, updated_at, created_at'
+})
+
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2))
 
