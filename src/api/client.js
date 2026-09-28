@@ -158,6 +158,10 @@ export const api = {
   // D1 para todos os dispositivos, não só para este navegador.
   geocode: (address) => req(`/places/geocode?q=${encodeURIComponent(address)}`),
 
+  // O caminho inverso, para quando o pino é marcado à mão no mapa: o endereço
+  // sai da coordenada em vez de ser digitado.
+  reverseGeocode: (lat, lng) => req(`/places/reverse?lat=${lat}&lng=${lng}`),
+
   // Busca no Google Places, proxiada. A chave é Worker Secret: no app nativo ela
   // ia dentro do bundle do APK, o que é exatamente o que a §2 proíbe.
   searchGooglePlaces: (query, near) => {

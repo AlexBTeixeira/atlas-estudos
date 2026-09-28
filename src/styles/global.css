@@ -155,6 +155,9 @@ input, textarea, select { font-family: inherit; color: inherit; }
 .btn-ghost   { background: var(--accent-subtle); color: var(--text); }
 .btn-grad    { background: var(--brand-gradient); color: #fff; } /* momento especial (ex.: retomar) */
 .btn-block   { width: 100%; }
+/* Mesma peça, metade da altura — para botão que flutua SOBRE conteúdo (o cartão
+   do pin no mapa): ali cada pixel de botão é um pixel de mapa que some. */
+.btn-sm      { padding: 9px 14px; font-size: 13px; }
 .btn:disabled { opacity: 0.4; cursor: default; }
 
 /* ---------- Chips / filtros ---------- */
@@ -188,6 +191,34 @@ input, textarea, select { font-family: inherit; color: inherit; }
   flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0;
   position: relative; /* âncora de overlays e FAB */
 }
+
+/* ---------- Configurações do Atlas (camada sobre qualquer app) ----------
+   `fixed`, e não `absolute`: ela cobre o hub, o Estudos e o Lugares — três
+   cascas diferentes —, então o único ancoradouro comum é a janela. */
+.settings-layer {
+  position: fixed; inset: 0; z-index: 60;
+  background: var(--bg);
+  display: flex; flex-direction: column;
+  animation: overlay-in var(--motion-medium) var(--ease-out);
+}
+.settings-layer-head {
+  display: flex; align-items: center; gap: var(--space-sm);
+  padding: calc(env(safe-area-inset-top) + var(--space-md)) var(--gutter) var(--space-sm);
+  border-bottom: 1px solid var(--border);
+}
+.settings-layer-back {
+  background: none; border: none; color: var(--text);
+  font-size: 26px; line-height: 1; padding: 0 6px; cursor: pointer;
+}
+.settings-layer-inner { width: 100%; max-width: var(--content-max); margin-inline: auto; min-width: 0; }
+
+/* O atalho para a camada, dentro do "Mais" de cada app. */
+.settings-link {
+  display: flex; align-items: center; gap: var(--space-md);
+  width: 100%; text-align: left; cursor: pointer;
+  margin-bottom: var(--space-md);
+}
+@keyframes overlay-in { from { transform: translateX(12px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 
 /* Navegação inferior (telefone). display no CSS p/ o desktop poder escondê-la. */
 .tab-bar { display: grid; }

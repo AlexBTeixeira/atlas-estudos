@@ -18,7 +18,7 @@ import { APPS, appById } from './apps.js'
  * botão.
  */
 export function AppSwitcher({ variant = 'rail' }) {
-  const { app, setApp, goHub } = useApp()
+  const { app, setApp, goHub, openSettings } = useApp()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   const current = appById(app)
@@ -73,6 +73,16 @@ export function AppSwitcher({ variant = 'rail' }) {
           <PressableScale role="menuitem" onClick={() => { goHub(); setOpen(false) }}>
             <span className="app-switcher-mark"><NavIcon name="hub" /></span>
             <span className="t-bodyEmphasis" style={{ flex: 1, textAlign: 'left' }}>Ver o hub</span>
+          </PressableScale>
+          {/* As configurações que valem para os DOIS apps entram por aqui, pelo
+              mesmo gesto que troca de app: as duas perguntas são anteriores à
+              navegação de qualquer um deles. */}
+          <PressableScale role="menuitem" onClick={() => { openSettings(); setOpen(false) }}>
+            <span className="app-switcher-mark"><NavIcon name="settings" /></span>
+            <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+              <span className="t-bodyEmphasis" style={{ display: 'block' }}>Configurações</span>
+              <MetaLabel micro>Tema, navegação, sincronização</MetaLabel>
+            </span>
           </PressableScale>
         </div>
       )}

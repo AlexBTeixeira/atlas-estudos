@@ -16,6 +16,7 @@ import Graph from './screens/Graph.jsx'
 import Review from './screens/Review.jsx'
 import NoteDetail from './screens/NoteDetail.jsx'
 import Settings from './screens/Settings.jsx'
+import GeneralSettings from './screens/GeneralSettings.jsx'
 
 /**
  * Atlas — hub pessoal com dois apps.
@@ -46,7 +47,7 @@ const SCREENS = {
 const NAV_ALIAS = { graph: 'notes' }
 
 export default function App() {
-  const { app, toasts, dismissToast, ready } = useApp()
+  const { app, toasts, dismissToast, ready, settingsOpen, closeSettings } = useApp()
 
   // Espera o bootstrap antes de escolher a tela: sem isso o hub pisca por um
   // quadro antes de o app salvo em settings ser lido.
@@ -63,6 +64,10 @@ export default function App() {
       ) : (
         <EstudosApp />
       )}
+      {/* Configurações do Atlas: uma camada sobre QUALQUER app (inclusive o
+          hub), porque o que está nela — tema, navegação, sincronização, acesso
+          ao servidor — não pertence a nenhum dos dois. */}
+      {settingsOpen && <GeneralSettings onClose={closeSettings} />}
       <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </>
   )
@@ -70,7 +75,7 @@ export default function App() {
 
 /** Atlas Estudos — a casca original, agora um dos apps do hub. */
 function EstudosApp() {
-  const { tab, setTab, overlay, closeOverlay, needsAuth, headerNav } = useApp()
+  const { tab, setTab, overlay, closeOverlay, needsAuth, headerNav, openSettings } = useApp()
   const Active = SCREENS[tab] || Dashboard
   const navTab = NAV_ALIAS[tab] || tab
 
@@ -82,7 +87,9 @@ function EstudosApp() {
 
       <main className="app-main">
         <AppSwitcherBar />
-        {needsAuth && tab !== 'more' && <AuthBanner onResolve={() => setTab('more')} />}
+        {/* O token do servidor vive nas Configurações do Atlas — o banner leva
+            direto para lá, e não para a aba "Mais" do Estudos. */}
+        {needsAuth && <AuthBanner onResolve={openSettings} />}
         <Active />
 
         {overlay?.type === 'course' && <CourseDetail id={overlay.id} onClose={closeOverlay} />}

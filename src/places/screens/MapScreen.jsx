@@ -5,11 +5,12 @@ import { Screen, PressableScale, MetaLabel } from '../../components/primitives.j
 import { usePlaces } from '../state.jsx'
 import { PlacesHeader, Chips, CategoryMark, Toggle } from '../components/bits.jsx'
 import Icon from '../components/Icon.jsx'
-import { categoryInfo, pinColor, CATEGORY_ICONS } from '../lib/categories.js'
+import { categoryInfo, pinColor } from '../lib/categories.js'
 import { haversineDistance, formatDistance, coordsOf } from '../lib/distance.js'
 import { CITIES, ALL_CITIES, DEFAULT_CITY, getCity, citiesInUse, cityOfPlace } from '../lib/cities.js'
 import { COMPANIONS, placeVisitedWith, companionCounts } from '../lib/companions.js'
 import { getSetting, setSetting } from '../../db/db.js'
+import { pinHtml, googleMapsUrl } from '../lib/pin.js'
 
 /**
  * Mapa — o único lugar do porte que trocou de tecnologia.
@@ -23,9 +24,6 @@ import { getSetting, setSetting } from '../../db/db.js'
  * app) já era delegado ao Google Maps por link, e continua sendo.
  */
 
-/** Porto Alegre — a cidade da maior parte dos lugares e o enquadramento padrão. */
-const POA = getCity(DEFAULT_CITY)
-
 export default function MapScreen() {
   const { places, catMap, isDark, push, userLocation, requestLocation, notify } = usePlaces()
   const holder = useRef(null)
@@ -33,11 +31,17 @@ export default function MapScreen() {
   const layerRef = useRef(null)
   const userMarkerRef = useRef(null)
   const [filter, setFilter] = useState('todos')
-  // Cidade: começa em Porto Alegre SEMPRE, e a última escolha é lembrada. O
-  // default fixo é de propósito — abrir o mapa no enquadramento de uma viagem
-  // de três dias atrás, porque foi a última coisa olhada, seria pior do que
-  // abrir onde estão 90% dos lugares.
+  // Cidade: a última escolha é lembrada entre sessões, e o MAPA NASCE NELA.
+  //
+  // Antes o mapa era criado sempre em Porto Alegre e a preferência chegava
+  // depois, por uma leitura assíncrona: o seletor dizia "Florianópolis" sobre
+  // um mapa enquadrado em Porto Alegre, e o filtro parecia não ter sido
+  // aplicado. Esperar a preferência antes de desenhar custa alguns
+  // milissegundos e elimina a contradição — o recorte escrito no seletor é o
+  // recorte que está na tela.
   const [city, setCityState] = useState(DEFAULT_CITY)
+  const [cityReady, setCityReady] = useState(false)
+  const [mapReady, setMapReady] = useState(false)
   const [companion, setCompanion] = useState(null)
   const [selected, setSelected] = useState(null)
   const [routeMode, setRouteMode] = useState(false)
@@ -58,36 +62,55 @@ export default function MapScreen() {
     [pinned, filter, city, companion]
   )
 
-  // A escolha de cidade é lembrada entre sessões, mas NÃO é o valor inicial:
-  // o boot lê a preferência só para não perder o recorte ao trocar de aba.
-  useEffect(() => { getSetting('places_map_city', DEFAULT_CITY).then((v) => setCityState(v || DEFAULT_CITY)) }, [])
+  useEffect(() => {
+    getSetting('places_map_city', DEFAULT_CITY)
+      .then((v) => setCityState(v || DEFAULT_CITY))
+      .catch(() => {})
+      .finally(() => setCityReady(true))
+  }, [])
   const setCity = (id) => { setCityState(id); setSetting('places_map_city', id).catch(() => {}) }
 
-  // --- criação do mapa (uma vez)
+  const hasPins = pinned.length > 0
+
+  // --- criação do mapa (uma vez, já com a cidade lembrada e o div na tela)
+  //
+  // As duas condições importam: sem `cityReady` o mapa nasceria no lugar
+  // errado, e sem `hasPins` a criação era tentada num `holder` que ainda não
+  // existe (o vazio ocupa a tela enquanto o Dexie carrega) — e o efeito, com
+  // lista de dependências vazia, nunca mais rodava.
   useEffect(() => {
+    if (!cityReady || !hasPins) return
     if (!holder.current || mapRef.current) return
+    const start = city === ALL_CITIES ? getCity(DEFAULT_CITY) : getCity(city)
     const map = L.map(holder.current, {
-      center: [POA.lat, POA.lng],
-      zoom: POA.zoom,
+      center: [start.lat, start.lng],
+      zoom: start.zoom,
       zoomControl: false,
-      // O gesto de duas mãos evita que a rolagem da página, no celular, vire
-      // zoom sem querer quando o dedo passa por cima do mapa.
       attributionControl: true
     })
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap'
     }).addTo(map)
-    L.control.zoom({ position: 'bottomright' }).addTo(map)
+    // No topo, e nao no rodape: embaixo os botoes de zoom ficavam por tras do
+    // cartao do pin selecionado — dois controles disputando o mesmo canto.
+    L.control.zoom({ position: 'topright' }).addTo(map)
     layerRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
     // O mapa nasce dentro de um layout flex que ainda está medindo; sem isto ele
-    // calcula o tamanho errado e desenha só um pedaço dos tiles.
-    setTimeout(() => map.invalidateSize(), 60)
-    return () => { map.remove(); mapRef.current = null }
-  }, [])
+    // calcula o tamanho errado e desenha só um pedaço dos tiles. O enquadramento
+    // só vale depois disso: `fitBounds` num container de tamanho zero devolve
+    // um zoom que não corresponde a nada.
+    const t = setTimeout(() => { map.invalidateSize(); setMapReady(true) }, 60)
+    return () => { clearTimeout(t); map.remove(); mapRef.current = null; setMapReady(false) }
+  }, [cityReady, hasPins]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- pinos
+  //
+  // `mapReady` na lista de dependências não é decoração: o mapa passou a ser
+  // criado só depois de a cidade lembrada chegar do banco, então na primeira
+  // passagem deste efeito ele ainda não existe — e sem uma dependência que mude
+  // quando ele nascer, os pinos nunca seriam desenhados.
   useEffect(() => {
     const map = mapRef.current
     const layer = layerRef.current
@@ -120,7 +143,7 @@ export default function MapScreen() {
       })
       layer.addLayer(marker)
     }
-  }, [visible, catMap, isDark, routeMode, routeSel])
+  }, [mapReady, visible, catMap, isDark, routeMode, routeSel])
 
   // --- ponto do usuário
   useEffect(() => {
@@ -132,12 +155,12 @@ export default function MapScreen() {
       icon: L.divIcon({ className: 'place-pin-wrap', html: '<span class="place-user-dot"></span>', iconSize: [18, 18], iconAnchor: [9, 9] }),
       interactive: false
     }).addTo(map)
-  }, [userLocation])
+  }, [mapReady, userLocation])
 
   /** Enquadra tudo que está visível. Um pin só vira zoom de rua; vários, o retângulo que os contém. */
   const fitAll = () => {
     const map = mapRef.current
-    if (!map) return
+    if (!map || !mapReady) return
     const pts = visible.map((p) => { const c = coordsOf(p); return [c.latitude, c.longitude] })
     // Sem pin visível, enquadra a CIDADE escolhida — e não Porto Alegre fixo.
     // Filtrar por Floripa e cair em Porto Alegre porque o filtro deu zero era
@@ -151,8 +174,9 @@ export default function MapScreen() {
   }
 
   // Reenquadra quando o filtro muda — sem isso, filtrar por "Café" pode deixar a
-  // tela apontada para um bairro onde não sobrou nenhum pin.
-  useEffect(() => { fitAll() }, [visible.length, filter, city, companion]) // eslint-disable-line react-hooks/exhaustive-deps
+  // tela apontada para um bairro onde não sobrou nenhum pin. `mapReady` entra na
+  // lista porque o primeiro enquadramento é o que precisa esperar a medição.
+  useEffect(() => { fitAll() }, [mapReady, visible.length, filter, city, companion]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openRoute = () => {
     const ordered = routeSel.map((id) => visible.find((p) => p.id === id)).filter(Boolean)
@@ -331,13 +355,17 @@ export default function MapScreen() {
               >
                 <Icon name="close" size={14} />
               </button>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center', width: '100%' }}>
-                <span className="place-info-icon">
-                  <CategoryMark info={categoryInfo(catMap, selected.category)} size={18} isDark={isDark} />
+              {/* Cartão deliberadamente baixo: ele nasce por cima do mapa, e no
+                  celular cada linha a mais é um pedaço do mapa que some justo
+                  quando se quer ver a vizinhança do pin tocado. Nome, uma linha
+                  de contexto e dois botões — o resto está na ficha. */}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%' }}>
+                <span className="place-info-icon is-sm">
+                  <CategoryMark info={categoryInfo(catMap, selected.category)} size={15} isDark={isDark} />
                 </span>
                 <span style={{ flex: 1, minWidth: 0 }}>
-                  <span className="t-cardTitle clamp-1" style={{ display: 'block' }}>{selected.name}</span>
-                  <span className="t-meta uppercase tter clamp-1" style={{ display: 'block', marginTop: 3 }}>
+                  <span className="t-cardTitle clamp-1" style={{ display: 'block', fontSize: 14 }}>{selected.name}</span>
+                  <span className="t-meta uppercase tter clamp-1" style={{ display: 'block', marginTop: 2 }}>
                     {[
                       categoryInfo(catMap, selected.category).label,
                       selected.is_permanently_closed ? 'fechou' : null,
@@ -347,14 +375,14 @@ export default function MapScreen() {
                   </span>
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: 8, width: '100%', marginTop: 10 }}>
-                <PressableScale onClick={() => push('place', { id: selected.id })} className="btn btn-primary" style={{ flex: 1 }}>
+              <div style={{ display: 'flex', gap: 8, width: '100%', marginTop: 8 }}>
+                <PressableScale onClick={() => push('place', { id: selected.id })} className="btn btn-primary btn-sm" style={{ flex: 1 }}>
                   Ver detalhe
                 </PressableScale>
                 <a
-                  className="btn btn-ghost"
+                  className="btn btn-ghost btn-sm"
                   style={{ flex: 1, textDecoration: 'none' }}
-                  href={`https://www.google.com/maps/search/?api=1&query=${selected.lat},${selected.lng}`}
+                  href={googleMapsUrl(selected.lat, selected.lng)}
                   target="_blank" rel="noopener noreferrer"
                 >
                   <Icon name="pin" size={13} /> Maps
@@ -368,41 +396,6 @@ export default function MapScreen() {
   )
 }
 
-/**
- * Pin desenhado à mão em SVG, com o ícone da categoria dentro da cabeça —
- * o mesmo desenho do app nativo. Vai como HTML porque o `divIcon` do Leaflet
- * não aceita componente React.
- */
-function pinHtml(color, info, selected) {
-  const iconName = info.isCustom ? info.icon : CATEGORY_ICONS[info.id]
-  return `
-    <span class="place-pin ${selected ? 'is-selected' : ''}" style="--pin:${color}">
-      <svg width="34" height="42" viewBox="0 0 34 42" aria-hidden="true">
-        <path d="M17 41C17 41 32 25.5 32 16A15 15 0 1 0 2 16c0 9.5 15 25 15 25z"
-              fill="var(--pin)" stroke="rgba(0,0,0,0.22)" stroke-width="1"/>
-        <circle cx="17" cy="15.5" r="7.5" fill="rgba(255,255,255,0.92)"/>
-      </svg>
-      <span class="place-pin-glyph" style="color:${color}">${MINI_ICONS[iconName] || MINI_ICONS.pin}</span>
-    </span>`
-}
-
-/**
- * Versão reduzida dos ícones para dentro do pin (10px). Os traços do `Icon.jsx`
- * viram manchas nesse tamanho, então aqui cada forma é simplificada.
- */
-const MINI_ICONS = {
-  cutlery: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 2v4a1.5 1.5 0 0 0 3 0V2M5.5 8v6M11.5 2c-1 1-1.4 2-1.4 3.4S10.6 7.6 11.5 8v6"/></svg>',
-  coffee: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 5h8v4.5A3.5 3.5 0 0 1 7.5 13h-1A3.5 3.5 0 0 1 3 9.5z"/><path d="M11 6h1.5a1.75 1.75 0 0 1 0 3.5H11"/></svg>',
-  glass: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h10l-5 6v4M5.5 13h5"/></svg>',
-  tree: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 2l3.5 5H9l2.5 4h-7L7 7H4.5z"/><path d="M8 11v3"/></svg>',
-  bag: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3.5 5.5h9l-.8 8h-7.4z"/><path d="M6 5.5V4a2 2 0 0 1 4 0v1.5"/></svg>',
-  bed: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 13V4M2 8h12v5M2 13h12"/><circle cx="5" cy="6.5" r="1.3"/></svg>',
-  camera: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4.5" width="12" height="8.5" rx="1.5"/><circle cx="8" cy="8.7" r="2.4"/><path d="M6 4.5l1-1.5h2l1 1.5"/></svg>',
-  pin: '<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor"><circle cx="8" cy="8" r="3"/></svg>',
-  star: '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M8 2l1.8 3.9 4.2.5-3.1 2.9.9 4.2L8 11.4 4.2 13.5l.9-4.2L2 6.4l4.2-.5z"/></svg>',
-  heart: '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M8 14s-6-3.6-6-7.4A3.3 3.3 0 0 1 8 4.8a3.3 3.3 0 0 1 6 1.8C14 10.4 8 14 8 14z"/></svg>',
-  home: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 7.5L8 3l5.5 4.5"/><path d="M4 7v6h8V7"/></svg>'
-}
 
 const mapCtl = {
   width: 38, height: 38, borderRadius: 'var(--radius-md)',

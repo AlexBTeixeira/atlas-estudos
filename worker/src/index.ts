@@ -457,6 +457,14 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
         return json(await places.geocode(env, q))
       }
 
+      // Coordenada → endereço: alimenta o "marcar no mapa" do cadastro.
+      if (path === '/places/reverse' && req.method === 'GET') {
+        const lat = Number(url.searchParams.get('lat'))
+        const lng = Number(url.searchParams.get('lng'))
+        if (!isFinite(lat) || !isFinite(lng)) return err('Coordenada invalida.', 400)
+        return json(await places.reverseGeocode(env, lat, lng))
+      }
+
       if (path === '/places/google-search' && req.method === 'GET') {
         const q = url.searchParams.get('q') || ''
         if (!q.trim()) return json([])

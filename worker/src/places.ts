@@ -26,22 +26,107 @@ const USER_AGENT = 'AtlasEstudos/1.0 (hub pessoal; uso individual)'
 const normalizeQuery = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
 /**
- * Endereço → coordenadas, com cache no D1.
+ * Cidade presumida quando o endereço não diz qual é.
  *
- * Substitui `Location.geocodeAsync` do Expo, que além de nativo NEM EXISTE na
- * web — este caminho teria que ser construído em qualquer cenário de migração.
+ * A planilha de origem tem dezenas de linhas como "Av. Goethe, 80" — endereço
+ * de quem mora na cidade e não escreve o óbvio. Sem essa dica o Nominatim
+ * procura no Brasil inteiro e devolve uma rua homônima em outro estado, ou
+ * nada. É a ÚLTIMA tentativa, nunca a primeira: endereço que já diz a cidade
+ * não é tocado.
  */
-export async function geocode(env: PlacesEnv, address: string) {
-  const q = normalizeQuery(address)
-  if (!q) return { lat: null, lng: null }
+const DEFAULT_CITY_HINT = 'Porto Alegre, RS'
 
-  const cached: any = await env.DB
-    .prepare('SELECT lat, lng FROM place_geocode_cache WHERE q = ?')
-    .bind(q).first()
-  if (cached) return { lat: cached.lat, lng: cached.lng, cached: true }
+const UF_RE = /\b(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\b/i
 
+/**
+ * Palavras de COMPLEMENTO — a causa mais boba de endereço que "não pega".
+ * "Rua Padre Chagas, 240, sala 302" não existe para o Nominatim, que indexa
+ * logradouro e número; a sala é informação de porta para dentro.
+ */
+const COMPLEMENT = 'apto|apart(?:amento)?|apt|ap|sala|salas|sl|conj(?:unto)?|bloco|bl|andar|loja|lj|lote|box|quiosque|torre|unidade|piso|sobreloja|cobertura|fundos|galeria|quadra|qd'
+
+/** Começos de logradouro — usado para reconhecer onde o endereço de fato começa. */
+const STREET_RE = /^(av|avenida|r|rua|rod|rodovia|estrada|est|travessa|tv|alameda|al|pra[çc]a|largo|beco|via|q|quadra)\b/i
+
+const tidy = (s: string) =>
+  s.replace(/\s+/g, ' ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/(?:,\s*){2,}/g, ', ')
+    .replace(/^[\s,;.-]+|[\s,;.-]+$/g, '')
+    .trim()
+
+/** Tira parênteses, CEP, "s/n" e os trechos de complemento. */
+function stripNoise(address: string) {
+  const segRe = new RegExp(`^\\s*(?:${COMPLEMENT})\\b`, 'i')
+  const inlineRe = new RegExp(`\\b(?:${COMPLEMENT})\\b\\s*\\.?\\s*[\\w°ºª/-]*`, 'gi')
+  return tidy(
+    address
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\b\d{5}-?\d{3}\b/g, ' ')       // CEP: a base brasileira do OSM cobre mal
+      .split(',')
+      .filter((seg) => !segRe.test(seg))
+      .join(',')
+      .replace(inlineRe, ' ')
+      .replace(/\bs\/?\s?n\b\.?/gi, ' ')
+  )
+}
+
+/**
+ * As tentativas, da mais fiel à mais genérica.
+ *
+ * Uma consulta só era o que fazia um endereço perfeitamente legível voltar
+ * vazio: bastava um "sala 302", um "(esquina com…)" ou a cidade não escrita.
+ * Cada variante é uma pergunta diferente sobre o mesmo endereço, e a primeira
+ * que responde encerra a busca — a chamada extra só existe para o que ia
+ * falhar de qualquer jeito.
+ */
+export function addressVariants(address: string): string[] {
+  const out: string[] = []
+  const push = (raw?: string | null) => {
+    const v = tidy(String(raw || ''))
+    if (v.length < 5) return
+    if (out.some((x) => normalizeQuery(x) === normalizeQuery(v))) return
+    out.push(v)
+  }
+
+  push(address)
+  const clean = stripNoise(address)
+  push(clean)
+
+  const segs = clean.split(',').map((s) => s.trim()).filter(Boolean)
+
+  // "Shopping Iguatemi - Av. João Wallig, 1800": o nome do estabelecimento antes
+  // do travessão não é endereço, e é ele que faz o geocodificador desistir de uma
+  // linha em que a rua está escrita corretamente ao lado.
+  const dash = (segs[0] || '').match(/^(.+?)\s+-\s+(.+)$/)
+  if (dash && STREET_RE.test(dash[2].trim())) {
+    push([dash[2].trim(), ...segs.slice(1)].join(', '))
+  }
+  if (segs.length > 2) {
+    // Trabalha com ÍNDICES, e não com os textos: em "Rua X, 1800, Porto Alegre"
+    // o número também é uma das duas últimas partes, e juntar as duas listas
+    // pelo valor produzia "Rua X, 1800, 1800, Porto Alegre".
+    const numIdx = segs.findIndex((s, i) => i > 0 && /^\d/.test(s))
+    const keep = [...new Set([0, ...(numIdx > 0 ? [numIdx] : []), segs.length - 2, segs.length - 1])]
+      .filter((i) => i > -1)
+      .sort((a, b) => a - b)
+    push(keep.map((i) => segs[i]).join(', '))                      // rua, número, cidade, UF
+    push(keep.filter((i) => i !== numIdx).map((i) => segs[i]).join(', ')) // sem o número
+  }
+
+  // Sem UF em lugar nenhum, é quase certo que falta a cidade.
+  if (!UF_RE.test(clean) && segs.length) {
+    push(`${segs.slice(0, 2).join(', ')}, ${DEFAULT_CITY_HINT}`)
+    push(`${segs[0]}, ${DEFAULT_CITY_HINT}`)
+  }
+
+  return out.slice(0, 5)
+}
+
+/** Uma consulta ao Nominatim. `null` quando não encontra. */
+async function askNominatim(query: string) {
   const url = new URL('https://nominatim.openstreetmap.org/search')
-  url.searchParams.set('q', address)
+  url.searchParams.set('q', query)
   url.searchParams.set('format', 'json')
   url.searchParams.set('limit', '1')
   // Viés para o Brasil: a base é de lugares brasileiros e "Rua da Praia" existe
@@ -56,16 +141,100 @@ export async function geocode(env: PlacesEnv, address: string) {
   if (!res.ok) throw new Error(`Nominatim ${res.status}`)
   const results: any = await res.json()
   const first = Array.isArray(results) ? results[0] : null
-  const lat = first ? Number(first.lat) : null
-  const lng = first ? Number(first.lon) : null
+  if (!first) return null
+  const lat = Number(first.lat)
+  const lng = Number(first.lon)
+  return isFinite(lat) && isFinite(lng) ? { lat, lng, label: String(first.display_name || '') } : null
+}
 
-  // Guarda até o resultado VAZIO: sem isso, um endereço que o Nominatim não
-  // conhece seria re-perguntado a cada importação da mesma planilha.
-  await env.DB.prepare(
+const cacheGet = (env: PlacesEnv, q: string) =>
+  env.DB.prepare('SELECT lat, lng FROM place_geocode_cache WHERE q = ?').bind(q).first() as Promise<any>
+
+const cachePut = (env: PlacesEnv, q: string, lat: number | null, lng: number | null) =>
+  env.DB.prepare(
     'INSERT INTO place_geocode_cache (q, lat, lng, created_at) VALUES (?,?,?,?) ON CONFLICT(q) DO UPDATE SET lat=excluded.lat, lng=excluded.lng'
   ).bind(q, lat, lng, new Date().toISOString()).run()
 
-  return { lat, lng }
+/**
+ * Endereço → coordenadas, com cache no D1 e várias tentativas.
+ *
+ * Substitui `Location.geocodeAsync` do Expo, que além de nativo NEM EXISTE na
+ * web — este caminho teria que ser construído em qualquer cenário de migração.
+ *
+ * O cache guarda cada VARIANTE tentada, e não só o endereço original: dois
+ * lugares no mesmo prédio, escritos de formas diferentes, colapsam na mesma
+ * pergunta e o segundo sai de graça.
+ */
+export async function geocode(env: PlacesEnv, address: string) {
+  const q = normalizeQuery(address)
+  if (!q) return { lat: null, lng: null }
+
+  const cached = await cacheGet(env, q)
+  if (cached && cached.lat != null) return { lat: cached.lat, lng: cached.lng, cached: true }
+  // O vazio também é guardado (ver o fim da função) para uma reimportação da
+  // mesma planilha não repetir a varredura inteira.
+  if (cached) return { lat: null, lng: null, cached: true, tried: 0 }
+
+  const variants = addressVariants(address)
+  let tried = 0
+  for (const variant of variants) {
+    const key = normalizeQuery(variant)
+    const hit = key === q ? null : await cacheGet(env, key)
+    if (hit && hit.lat != null) {
+      await cachePut(env, q, hit.lat, hit.lng)
+      return { lat: hit.lat, lng: hit.lng, cached: true, matched: variant }
+    }
+    if (hit) continue // esta variante já foi perguntada e não existe
+
+    // A política de uso do Nominatim pede no máximo uma consulta por segundo.
+    if (tried > 0) await new Promise((r) => setTimeout(r, 1100))
+    tried++
+    const found = await askNominatim(variant)
+    await cachePut(env, key, found?.lat ?? null, found?.lng ?? null)
+    if (found) {
+      if (key !== q) await cachePut(env, q, found.lat, found.lng)
+      return { lat: found.lat, lng: found.lng, matched: variant, label: found.label, tried }
+    }
+  }
+
+  // Guarda o vazio: sem isso, um endereço que o Nominatim não conhece seria
+  // re-perguntado — agora com cinco chamadas — a cada importação da planilha.
+  await cachePut(env, q, null, null)
+  return { lat: null, lng: null, tried, variants }
+}
+
+/**
+ * Coordenada → endereço. É o que fecha o caminho de "marcar no mapa": quem
+ * arrastou o pino até a porta do lugar não deveria ter que digitar a rua que o
+ * mapa já sabe.
+ *
+ * Não é cacheado de propósito — não há duas pessoas clicando no mesmo pixel, e
+ * um cache por coordenada só encheria a tabela.
+ */
+export async function reverseGeocode(env: PlacesEnv, lat: number, lng: number) {
+  const url = new URL('https://nominatim.openstreetmap.org/reverse')
+  url.searchParams.set('lat', String(lat))
+  url.searchParams.set('lon', String(lng))
+  url.searchParams.set('format', 'jsonv2')
+  url.searchParams.set('accept-language', 'pt-BR')
+  url.searchParams.set('zoom', '18')
+
+  const res = await fetch(url.toString(), {
+    headers: { 'User-Agent': USER_AGENT, 'Accept': 'application/json' }
+  })
+  if (!res.ok) throw new Error(`Nominatim ${res.status}`)
+  const j: any = await res.json()
+  const a = j?.address || {}
+  // Monta o endereço na ordem em que se escreve em português, e não o
+  // `display_name` do OSM, que vem com CEP, país e microrregião.
+  const street = [a.road || a.pedestrian || a.footway, a.house_number].filter(Boolean).join(', ')
+  const parts = [
+    street,
+    a.suburb || a.neighbourhood || a.city_district,
+    a.city || a.town || a.village || a.municipality,
+    a.state
+  ].filter(Boolean)
+  return { address: tidy(parts.join(', ')), display: String(j?.display_name || '') }
 }
 
 /**
@@ -73,7 +242,14 @@ export async function geocode(env: PlacesEnv, address: string) {
  *
  * A API antiga (`maps/api/place/textsearch`) que o app nativo usava está em
  * descontinuação; uma chave criada hoje já vem para esta. O `fieldMask` é
- * obrigatório e também é o que segura o custo: pedir menos campos custa menos.
+ * obrigatório e é ELE quem define a conta: a busca é cobrada pelo campo mais
+ * caro que você pediu.
+ *
+ * Por isso `places.rating` e `places.userRatingCount` NÃO estão aqui. Eles são
+ * campos do SKU Enterprise, e pedi-los movia toda busca de "Text Search Pro"
+ * (5.000 chamadas grátis por mês) para "Text Search Enterprise" (1.000) — cinco
+ * vezes menos folga para exibir uma nota do Google que não é a sua e que não
+ * entra no cadastro. Nome e endereço são o que esta tela existe para trazer.
  */
 export async function googleSearch(env: PlacesEnv, query: string, near?: { lat: number; lng: number }) {
   const key = env.GOOGLE_MAPS_API_KEY
@@ -99,7 +275,7 @@ export async function googleSearch(env: PlacesEnv, query: string, near?: { lat: 
       'X-Goog-Api-Key': key,
       'X-Goog-FieldMask': [
         'places.id', 'places.displayName', 'places.formattedAddress',
-        'places.location', 'places.rating', 'places.userRatingCount', 'places.photos'
+        'places.location', 'places.photos'
       ].join(',')
     },
     body: JSON.stringify(body)
@@ -114,7 +290,11 @@ export async function googleSearch(env: PlacesEnv, query: string, near?: { lat: 
       throw userError('A chave do Google Maps é inválida. Verifique o segredo GOOGLE_MAPS_API_KEY.', 400)
     }
     if (/not been used|is disabled|SERVICE_DISABLED/i.test(msg)) {
-      throw userError('A "Places API (New)" não está habilitada no projeto do Google Cloud. Habilite e tente de novo.', 400)
+      throw userError(
+        'A "Places API (New)" não está habilitada no projeto do Google Cloud. ' +
+        'Ative places.googleapis.com (a "Places API" antiga é outro produto e não serve) e espere uns minutos.',
+        400
+      )
     }
     if (res.status === 429 || /quota|RESOURCE_EXHAUSTED/i.test(msg)) {
       throw userError('A cota da API do Google Maps se esgotou por agora.', 429)

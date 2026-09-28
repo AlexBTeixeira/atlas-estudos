@@ -24,6 +24,10 @@ export function AppProvider({ children }) {
   const [needsAuth, setNeedsAuth] = useState(false) // 401 do Worker (token ausente/ inválido)
   const [ready, setReady] = useState(false)
   const [syncing, setSyncing] = useState(false) // sincronização sob demanda em andamento
+  // Configurações do Atlas (tema, navegação, sync, token): uma CAMADA sobre o
+  // app aberto, e não uma aba. Configuração é desvio, não destino — e como ela
+  // vale para os dois apps, ela mora aqui e não na navegação de nenhum deles.
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   // Bootstrap: garante gamificação e tema; sobe pendências e baixa do servidor.
   useEffect(() => {
@@ -177,8 +181,12 @@ export function AppProvider({ children }) {
     setAppState('hub')
   }, [])
 
+  const openSettings = useCallback(() => setSettingsOpen(true), [])
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
+
   const value = {
     app, setApp, goHub,
+    settingsOpen, openSettings, closeSettings,
     tab, setTab, overlay, openCourse, openNote, closeOverlay, goSession,
     theme, changeTheme, headerNav, setHeaderNav,
     toasts, celebrate, notify, dismissToast, needsAuth, ready, db,

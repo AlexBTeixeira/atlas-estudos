@@ -175,22 +175,43 @@ export function parseCsv(text) {
 }
 
 /**
+ * Começo do histórico quando a planilha não traz data nenhuma.
+ * Exportado porque o reparo das importações antigas usa a MESMA janela — duas
+ * definições de "quando esse acervo começou" seria uma delas errada.
+ */
+export const HISTORY_START = '2020-01-01T12:00:00.000Z'
+
+/** Um instante sorteado dentro de [min, max]. */
+const between = (min, max) => min + Math.random() * Math.max(0, max - min)
+
+/**
  * A planilha diz "5 visitas entre março/23 e setembro/25", não as cinco datas.
  * Primeira e última são respeitadas ao pé da letra; as do meio são sorteadas
  * dentro do intervalo e ordenadas — é uma reconstrução declaradamente
  * aproximada, mas põe o histórico no calendário e no ritmo mensal, que é para
  * o que ele serve.
+ *
+ * SEM data nenhuma, as visitas são espalhadas entre 01/01/2020 e hoje. Antes
+ * elas caíam todas no mesmo instante — o dia da importação —, e o resultado era
+ * um acervo inteiro empilhado numa única barra do gráfico de ritmo, com um
+ * "você foi a 180 lugares hoje" que não é aproximação, é ruído. Espalhar também
+ * é chute, mas é um chute com a forma certa: um histórico, e não um pico.
  */
 function generateVisitDates(count, firstISO, lastISO) {
   if (count <= 0) return []
-  const today = new Date().toISOString()
-  if (!firstISO && !lastISO) return Array.from({ length: count }, () => today)
+  const now = Date.now()
+  if (!firstISO && !lastISO) {
+    const start = new Date(HISTORY_START).getTime()
+    return Array.from({ length: count }, () => between(start, now))
+      .sort((a, b) => a - b)
+      .map((t) => new Date(t).toISOString())
+  }
   const min = Math.min(new Date(firstISO || lastISO).getTime(), new Date(lastISO || firstISO).getTime())
   const max = Math.max(new Date(firstISO || lastISO).getTime(), new Date(lastISO || firstISO).getTime())
   if (count === 1) return [new Date(min).toISOString()]
   if (count === 2) return [new Date(min).toISOString(), new Date(max).toISOString()]
   const middle = []
-  for (let i = 0; i < count - 2; i++) middle.push(min + Math.random() * (max - min))
+  for (let i = 0; i < count - 2; i++) middle.push(between(min, max))
   return [min, ...middle, max].sort((a, b) => a - b).map((t) => new Date(t).toISOString())
 }
 

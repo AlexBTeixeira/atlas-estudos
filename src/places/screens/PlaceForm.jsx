@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { ScrollArea, PressableScale, MetaLabel, Field, inputStyle } from '../../components/primitives.jsx'
 import { usePlaces, useAllTags } from '../state.jsx'
 import { PlacesHeader, StarRating, TagInput, PhotoPicker, CategoryMark, SubtypePicker } from '../components/bits.jsx'
+import { MiniMap, MapPicker } from '../components/MapBits.jsx'
 import Icon from '../components/Icon.jsx'
-import { categoryInfo } from '../lib/categories.js'
+import { categoryInfo, pinColor } from '../lib/categories.js'
+import { DEFAULT_CITY, ALL_CITIES } from '../lib/cities.js'
+import { getSetting } from '../../db/db.js'
 import { savePlace, deletePhotoRow, setCoverPhoto, saveSubtype } from '../db/places-repo.js'
 import { subtypesForCategory } from '../lib/subtypes.js'
 import { addPhotos, addPhotoFromUrl } from '../lib/photos.js'
@@ -32,6 +35,11 @@ export default function PlaceForm({ id, prefill }) {
   const [saving, setSaving] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [geocoding, setGeocoding] = useState(false)
+  const [picking, setPicking] = useState(false)
+  // Onde o seletor abre quando ainda não há coordenada: a última cidade olhada
+  // no mapa. Abrir no meio do Brasil obrigaria a dar cinco zooms antes de
+  // conseguir apontar qualquer coisa.
+  const [mapCity, setMapCity] = useState(DEFAULT_CITY)
   // Fotos de um lugar AINDA NÃO SALVO precisam de um id de lugar para existir;
   // é gerado aqui e reaproveitado no save, para as fotos não ficarem órfãs.
   const [draftId] = useState(() => id || crypto.randomUUID())
@@ -121,6 +129,12 @@ export default function PlaceForm({ id, prefill }) {
     }
   }
 
+  useEffect(() => {
+    getSetting('places_map_city', DEFAULT_CITY)
+      .then((v) => setMapCity(v && v !== ALL_CITIES ? v : DEFAULT_CITY))
+      .catch(() => {})
+  }, [])
+
   const geocodeNow = async () => {
     if (!address.trim()) return
     setGeocoding(true)
@@ -128,14 +142,43 @@ export default function PlaceForm({ id, prefill }) {
       const r = await api.geocode(address)
       if (r?.lat != null) {
         setCoords({ latitude: r.lat, longitude: r.lng })
-        notify('Endereço localizado no mapa.')
+        // Quando o servidor teve que simplificar o endereço para achar (tirar o
+        // complemento, completar a cidade), dizer POR ONDE ele achou é o que
+        // permite confiar — ou corrigir — o ponto sem sair da tela.
+        notify(r.matched && r.matched.toLowerCase() !== address.trim().toLowerCase()
+          ? `Localizado por “${r.matched}”. Confira o ponto no mapa.`
+          : 'Endereço localizado no mapa.')
       } else {
-        notify('Não encontrei esse endereço. Dá para marcar pela localização atual.')
+        notify('Não encontrei esse endereço. Marque no mapa — é o caminho que sempre funciona.')
+        setPicking(true)
       }
     } catch (e) {
       notify(e?.detail || 'Busca de endereço indisponível agora.')
     } finally {
       setGeocoding(false)
+    }
+  }
+
+  /**
+   * Confirma o ponto escolhido no mapa. Com o endereço em branco, ele é
+   * preenchido pela coordenada (geocodificação reversa) — quem apontou no mapa
+   * já disse onde é, e digitar a rua depois seria pedir a mesma informação duas
+   * vezes.
+   */
+  const confirmPick = async (c) => {
+    setCoords(c)
+    setPicking(false)
+    if (address.trim()) { notify('Ponto marcado no mapa.'); return }
+    try {
+      const r = await api.reverseGeocode(c.latitude, c.longitude)
+      if (r?.address) {
+        setAddress(r.address)
+        notify(`Ponto marcado · ${r.address}`)
+      } else {
+        notify('Ponto marcado no mapa.')
+      }
+    } catch {
+      notify('Ponto marcado no mapa.')
     }
   }
 
@@ -290,20 +333,56 @@ export default function PlaceForm({ id, prefill }) {
           />
         </Field>
 
+        {/* Localização — três caminhos, do mais automático ao manual.
+            O terceiro (marcar no mapa) existe porque geocodificar é
+            adivinhação: complemento, prédio sem numeração ou praça sem nome
+            fazem qualquer geocodificador voltar vazio, e antes disto não havia
+            saída nenhuma — o lugar simplesmente não entrava no mapa. */}
         <div style={{ marginTop: 'var(--space-lg)' }}>
           <MetaLabel>Localização</MetaLabel>
-          {coords ? (
-            <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
-              <Icon name="check" size={15} />
-              <span className="t-bodyEmphasis" style={{ flex: 1, fontSize: 13 }}>
-                Marcada · {coords.latitude.toFixed(4)}, {coords.longitude.toFixed(4)}
-              </span>
-              <button
-                type="button" onClick={() => setCoords(null)} aria-label="Remover localização"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', lineHeight: 0 }}
+          {coords && !picking ? (
+            <div style={{ marginTop: 8 }}>
+              <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Icon name="check" size={15} />
+                <span className="t-bodyEmphasis" style={{ flex: 1, fontSize: 13 }}>
+                  Marcada · {coords.latitude.toFixed(4)}, {coords.longitude.toFixed(4)}
+                </span>
+                <button
+                  type="button" onClick={() => setCoords(null)} aria-label="Remover localização"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)', lineHeight: 0 }}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <MiniMap
+                  lat={coords.latitude}
+                  lng={coords.longitude}
+                  info={categoryInfo(catMap, category)}
+                  color={pinColor(categoryInfo(catMap, category), isDark)}
+                  height={150}
+                />
+              </div>
+              <PressableScale onClick={() => setPicking(true)} className="btn btn-ghost btn-block" style={{ marginTop: 8 }}>
+                <Icon name="map" size={14} /> Ajustar no mapa
+              </PressableScale>
+            </div>
+          ) : picking ? (
+            <div style={{ marginTop: 8 }}>
+              <MapPicker
+                value={coords}
+                city={mapCity}
+                onPick={confirmPick}
+                height={280}
+              />
+              <PressableScale
+                onClick={() => setPicking(false)}
+                className="btn btn-ghost btn-block"
+                style={{ marginTop: 8, color: 'var(--text-secondary)' }}
               >
-                <Icon name="close" size={14} />
-              </button>
+                Cancelar
+              </PressableScale>
+              <MetaLabel>Arraste o mapa até o lugar — o endereço em branco é preenchido pelo ponto</MetaLabel>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
@@ -321,6 +400,9 @@ export default function PlaceForm({ id, prefill }) {
                   <Icon name="search" size={14} /> {geocoding ? 'Procurando…' : 'Buscar pelo endereço'}
                 </PressableScale>
               )}
+              <PressableScale onClick={() => setPicking(true)} className="btn btn-ghost btn-block">
+                <Icon name="map" size={14} /> Marcar no mapa
+              </PressableScale>
               <MetaLabel>Sem coordenada, o lugar não aparece no mapa — mas é buscado ao salvar</MetaLabel>
             </div>
           )}

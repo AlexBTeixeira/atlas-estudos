@@ -65,7 +65,10 @@ export default function Import() {
           try {
             const r = await api.geocode(e.place.address)
             if (r?.lat != null) { e.place.lat = r.lat; e.place.lng = r.lng }
-            if (!r?.cached) await new Promise((res) => setTimeout(res, 1100))
+            // A pausa é só quando o servidor fez UMA consulta. Endereço difícil
+            // já sai de lá com as variantes espaçadas em ~1,1 s por conta dele —
+            // dormir de novo aqui dobraria o tempo da planilha inteira.
+            if (!r?.cached && (r?.tried || 1) <= 1) await new Promise((res) => setTimeout(res, 1100))
           } catch { /* uma linha sem coordenada não invalida a importação */ }
         }
         setProgress(null)

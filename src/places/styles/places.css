@@ -390,6 +390,10 @@
   color: var(--text);
 }
 
+/* Versao compacta: cartoes que flutuam SOBRE o mapa, onde cada pixel de altura
+   e um pedaco do mapa que some. */
+.place-info-icon.is-sm { width: 30px; height: 30px; }
+
 .place-tag {
   padding: 5px 10px;
   border: 1px solid var(--border);
@@ -610,6 +614,10 @@
   font-size: 9px;
 }
 .places-map .leaflet-control-attribution a { color: var(--text-secondary); }
+/* Zoom do Leaflet logo abaixo da coluna de controles do app (3 botoes de 38px
+   com 8 de intervalo, a partir de 12): uma coluna so, e o rodape livre para o
+   cartao do pin. */
+.places-map .leaflet-top.leaflet-right { top: 138px; right: 2px; }
 .places-map .leaflet-bar a {
   background: var(--surface);
   color: var(--text);
@@ -664,14 +672,14 @@
 }
 .places-map-panel {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
   z-index: 500;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--surface) 96%, transparent);
@@ -681,6 +689,87 @@
 .places-map-panel.is-card { flex-direction: column; align-items: flex-start; }
 @media (min-width: 900px) {
   .places-map-panel { left: auto; right: 12px; width: 340px; }
+}
+
+/* ------------------------------------------- minimapa e seletor de coordenada */
+
+/* O minimapa da ficha e o seletor do cadastro: mesma moldura, papéis opostos —
+   um mostra onde é, o outro pergunta onde é. */
+.place-minimap,
+.place-picker {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+.place-minimap-canvas { position: absolute; inset: 0; }
+.place-minimap-canvas .leaflet-container {
+  font-family: var(--font-text);
+  background: var(--surface-muted);
+}
+.place-minimap-canvas .leaflet-control-attribution {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+.place-minimap-canvas .leaflet-control-attribution a { color: var(--text-secondary); }
+
+.place-minimap-open {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 500;
+  padding: 9px 14px;
+  font-size: 13px;
+  text-decoration: none;
+  box-shadow: var(--shadow-card);
+}
+
+/* A mira do seletor. Fica no CENTRO e não segue o dedo: no celular o dedo tapa
+   exatamente o ponto que se quer mirar. */
+.place-picker-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 500;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  display: block;
+  width: 24px;
+  height: 27px;
+}
+/* Gota clássica: quadrado com um canto vivo, girado 45°. A ponta cai no centro
+   da base do container, que é exatamente o centro geográfico do mapa. */
+.place-picker-pin {
+  position: absolute;
+  left: 2px;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  transform-origin: center;
+  background: var(--brand-gradient);
+  border: 2px solid var(--surface);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+}
+.place-picker-foot {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(8px);
 }
 
 /* ------------------------------------------------------------------ painel */

@@ -3,10 +3,12 @@ import { ScrollArea, PressableScale, MetaLabel } from '../../components/primitiv
 import Sheet from '../../components/Sheet.jsx'
 import { usePlaces } from '../state.jsx'
 import { CategoryPill, StarRating, Photo, PhotoViewer } from '../components/bits.jsx'
+import { MiniMap } from '../components/MapBits.jsx'
 import Icon from '../components/Icon.jsx'
 import { companionIcon, companionLabel } from '../lib/companions.js'
 import { subtypeLabel } from '../lib/subtypes.js'
-import { categoryInfo } from '../lib/categories.js'
+import { categoryInfo, pinColor } from '../lib/categories.js'
+import { googleMapsUrl } from '../lib/pin.js'
 import { sharePlace } from '../lib/places-export.js'
 import {
   toggleFavorite, deletePlace, deleteVisit, markVisited,
@@ -180,7 +182,7 @@ export default function PlaceDetail({ id }) {
                 <a
                   className="btn btn-ghost"
                   style={{ flex: 1, textDecoration: 'none' }}
-                  href={`https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}`}
+                  href={googleMapsUrl(place.lat, place.lng)}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -193,12 +195,14 @@ export default function PlaceDetail({ id }) {
             </div>
           </div>
 
-          {place.address && (
+          {(place.address || place.lat != null) && (
             <Section label="Endereço">
               <div className="card" style={{ display: 'flex', gap: 12 }}>
                 <span className="place-info-icon"><Icon name="pin" size={16} /></span>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="t-bodyEmphasis" style={{ fontSize: 14 }}>{place.address}</div>
+                  <div className="t-bodyEmphasis" style={{ fontSize: 14 }}>
+                    {place.address || 'Marcado no mapa, sem endereço escrito'}
+                  </div>
                   {place.lat != null && (
                     <PressableScale
                       onClick={() => push('nearby', { id })}
@@ -209,6 +213,26 @@ export default function PlaceDetail({ id }) {
                   )}
                 </div>
               </div>
+
+              {/* O mapa na própria ficha. O endereço em texto responde "onde
+                  fica?" só para quem já conhece a rua; o ponto responde para
+                  todo mundo, e o botão leva ao Google Maps, que é o que se faz
+                  com o endereço de um lugar na prática. */}
+              {place.lat != null && place.lng != null ? (
+                <div style={{ marginTop: 8 }}>
+                  <MiniMap
+                    lat={place.lat}
+                    lng={place.lng}
+                    info={info}
+                    color={pinColor(info, isDark)}
+                    height={180}
+                  />
+                </div>
+              ) : (
+                <div style={{ marginTop: 8 }}>
+                  <MetaLabel>Sem coordenada — abra “Editar” e marque no mapa para ele aparecer aqui</MetaLabel>
+                </div>
+              )}
             </Section>
           )}
 

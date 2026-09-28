@@ -17,7 +17,7 @@ import './hub.css'
  * app, ele responde à pergunta que a pessoa realmente tem ao abrir.
  */
 export default function Hub() {
-  const { setApp, syncNow, syncing } = useApp()
+  const { setApp, syncNow, syncing, openSettings } = useApp()
   const stats = useHubStats()
 
   const hour = new Date().getHours()
@@ -28,6 +28,10 @@ export default function Hub() {
       <header className="hub-head">
         <Logo size={30} onSync={syncNow} syncing={syncing} />
         <MetaLabel>{new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</MetaLabel>
+        {/* As configuracoes da casa entram pela porta da casa. */}
+        <PressableScale onClick={openSettings} aria-label="Configurações" className="hub-settings">
+          <NavIcon name="settings" />
+        </PressableScale>
       </header>
 
       <main className="hub-main">

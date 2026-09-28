@@ -18,6 +18,9 @@ export const NavIcon = ({ name }) => {
     map: <><path d="M9 4L3.5 6.4v13L9 17l6 2.6 5.5-2.4v-13L15 6.4z" /><path d="M9 4v13M15 6.4v13.2" /></>,
     heart: <path d="M12 20s-7-4.4-7-9.2A4 4 0 0 1 12 8a4 4 0 0 1 7 2.8C19 15.6 12 20 12 20z" />,
     grid: <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>,
+    // Controles deslizantes, e nao a engrenagem: a engrenagem so fecha bem com
+    // traco grosso, e aqui todo icone tem 1.7 de traco.
+    settings: <><path d="M4 8h9M17 8h3M4 16h3M11 16h9" /><circle cx="15" cy="8" r="2" /><circle cx="9" cy="16" r="2" /></>,
     hub: <><circle cx="12" cy="12" r="2.6" /><circle cx="12" cy="4.6" r="1.8" /><circle cx="19.4" cy="16" r="1.8" /><circle cx="4.6" cy="16" r="1.8" /><path d="M12 9.4V6.4M13.6 13.4l4.2 1.8M10.4 13.4l-4.2 1.8" /></>
   }
   return <svg {...common}>{paths[name]}</svg>

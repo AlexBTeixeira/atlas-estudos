@@ -3,6 +3,7 @@ import { api, enqueue, flushOutbox } from '../../api/client.js'
 import { earnedAchievements } from '../lib/achievements.js'
 import { normalizeCompanions, visitCompanions } from '../lib/companions.js'
 import { subtypeId } from '../lib/subtypes.js'
+import { HISTORY_START } from '../lib/csv-import.js'
 import { uploadPendingPhotos, forgetPhotoUrl } from '../lib/photos.js'
 
 /**
@@ -453,6 +454,83 @@ export async function importPlaces(entries) {
   }
   scheduleSync()
   return entries.length
+}
+
+// ------------------------------------------------- reparo das datas de visita
+
+/** Dia (YYYY-MM-DD) de um ISO — comparar dias, e não instantes, é o que importa aqui. */
+const dayOf = (iso) => String(iso || '').slice(0, 10)
+
+/**
+ * Quantas visitas precisam cair no mesmo dia para aquele dia ser considerado uma
+ * IMPORTAÇÃO, e não um domingo movimentado. Cinco lugares visitados no mesmo dia
+ * e cadastrados nesse mesmo dia já é raro; a planilha traz centenas.
+ */
+const BULK_DAY = 5
+
+/**
+ * As visitas que a importação empilhou no dia em que a planilha entrou.
+ *
+ * A planilha sem "Data Primeira Visita" não dizia quando se foi, e o importador
+ * antigo carimbava o instante da importação em todas — o acervo inteiro virava
+ * uma barra só no gráfico de ritmo e um "180 saídas hoje" nas estatísticas.
+ *
+ * O critério é o do artefato, não o do palpite: a visita aconteceu no MESMO dia
+ * em que foi criada E naquele dia isso se repetiu dezenas de vezes. Uma visita
+ * registrada hoje, à mão, num dia normal, não entra.
+ */
+export async function visitsToRedistribute() {
+  const visits = await db.place_visits.toArray()
+  const byDay = new Map()
+  for (const v of visits) {
+    if (!v.date || !v.created_at) continue
+    if (dayOf(v.date) !== dayOf(v.created_at)) continue
+    const k = dayOf(v.created_at)
+    if (!byDay.has(k)) byDay.set(k, [])
+    byDay.get(k).push(v)
+  }
+  const bulk = [...byDay.entries()].filter(([, list]) => list.length >= BULK_DAY)
+  return {
+    days: bulk.map(([day, list]) => ({ day, count: list.length })).sort((a, b) => a.day.localeCompare(b.day)),
+    visits: bulk.flatMap(([, list]) => list)
+  }
+}
+
+/**
+ * Espalha essas visitas entre 01/01/2020 e hoje.
+ *
+ * É declaradamente uma reconstrução — as datas reais não existem em lugar
+ * nenhum —, mas devolve ao histórico a FORMA de um histórico: um ritmo ao longo
+ * dos anos em vez de um pico único. As visitas de um mesmo lugar são sorteadas
+ * juntas e ordenadas, para "primeira" e "última visita" continuarem fazendo
+ * sentido na ficha.
+ */
+export async function redistributeVisitDates() {
+  const { visits } = await visitsToRedistribute()
+  if (!visits.length) return 0
+
+  const start = new Date(HISTORY_START).getTime()
+  const now = Date.now()
+  const byPlace = new Map()
+  for (const v of visits) {
+    if (!byPlace.has(v.place_id)) byPlace.set(v.place_id, [])
+    byPlace.get(v.place_id).push(v)
+  }
+
+  const stamp = nowISO()
+  for (const [, list] of byPlace) {
+    const dates = list
+      .map(() => start + Math.random() * (now - start))
+      .sort((a, b) => a - b)
+      .map((t) => new Date(t).toISOString())
+    for (let i = 0; i < list.length; i++) {
+      const row = { ...list[i], date: dates[i], updated_at: stamp }
+      await db.place_visits.put(row)
+      await enqueue('place_visit', 'upsert', row, row.id)
+    }
+  }
+  scheduleSync()
+  return visits.length
 }
 
 /** Apaga TUDO de Lugares (o botão destrutivo de Configurações). Não toca no Atlas Estudos. */

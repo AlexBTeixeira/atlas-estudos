@@ -6,7 +6,7 @@ import { usePlaces } from '../state.jsx'
 import { PlacesHeader } from '../components/bits.jsx'
 import Icon from '../components/Icon.jsx'
 import { exportJson, exportCsv } from '../lib/places-export.js'
-import { clearAllPlaces, syncPlacesNow } from '../db/places-repo.js'
+import { clearAllPlaces, syncPlacesNow, visitsToRedistribute, redistributeVisitDates } from '../db/places-repo.js'
 import { photoStorageUsage, formatBytes } from '../lib/photos.js'
 import { computeStats } from '../lib/stats.js'
 
@@ -20,23 +20,42 @@ const MENU = [
 ]
 
 /**
- * "Mais" — o resto do app e as configurações, na mesma tela.
+ * "Mais" — o resto do app e o que é configuração DESTE app.
  *
- * No app nativo eram duas (`more` e `settings`), e a segunda só tinha tema,
- * exportação e limpeza. Como o tema agora é do Atlas inteiro (fica em
- * Configurações do Estudos), sobrou pouco — e uma tela com três linhas não
- * justifica um nível a mais de navegação.
+ * No app nativo eram duas telas (`more` e `settings`), e a segunda só tinha
+ * tema, exportação e limpeza. O tema (e a navegação, a sincronização, o token)
+ * é do Atlas inteiro e vive nas Configurações do Atlas, alcançáveis pelo atalho
+ * do topo; aqui ficam as coisas que só existem por causa dos lugares —
+ * importação da planilha, fotos, datas das visitas, apagar o acervo.
  */
 export default function More() {
   const { places, push, notify } = usePlaces()
-  const { syncNow, syncing } = useApp()
+  const { syncNow, syncing, openSettings } = useApp()
   const [confirmClear, setConfirmClear] = useState(false)
+  const [confirmDates, setConfirmDates] = useState(null) // { days, visits } quando há o que redistribuir
   const [usage, setUsage] = useState(null)
   const [busy, setBusy] = useState(null)
 
   const stats = computeStats(places)
 
   useEffect(() => { photoStorageUsage().then(setUsage).catch(() => {}) }, [places])
+
+  /**
+   * Datas de visita empilhadas no dia da importação. A checagem roda sob
+   * demanda (e não a cada abertura) porque varre a tabela inteira de visitas —
+   * e porque isto é um conserto de uma vez, não um estado da tela.
+   */
+  const checkDates = async () => {
+    const r = await visitsToRedistribute()
+    if (!r.visits.length) { notify('Nenhuma data empilhada — o histórico já está espalhado.'); return }
+    setConfirmDates(r)
+  }
+
+  const runRedistribute = async () => {
+    setConfirmDates(null)
+    const n = await redistributeVisitDates()
+    notify(`${n} ${n === 1 ? 'visita redistribuída' : 'visitas redistribuídas'} entre 2020 e hoje.`)
+  }
 
   const run = async (key, fn, ok) => {
     setBusy(key)
@@ -59,6 +78,17 @@ export default function More() {
           <Stat value={stats.wishlist} label="Quero ir" />
           <Stat value={stats.totalVisits} label="Visitas" />
         </div>
+
+        {/* Mesmo atalho, mesma posição que no "Mais" do Estudos: o que vale para
+            os dois apps se procura no mesmo lugar em qualquer um deles. */}
+        <PressableScale onClick={openSettings} className="card card-pad settings-link" style={{ marginTop: 'var(--space-lg)' }}>
+          <span className="place-info-icon"><Icon name="sliders" size={16} /></span>
+          <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+            <span className="t-bodyEmphasis" style={{ display: 'block' }}>Configurações do Atlas</span>
+            <MetaLabel>Tema · navegação · sincronização · acesso ao servidor</MetaLabel>
+          </span>
+          <Icon name="chevron" size={12} />
+        </PressableScale>
 
         {/* Em telas largas as seções se repartem em duas colunas (.col-flow):
             são blocos independentes, e uma pilha única deixava metade do
@@ -109,13 +139,24 @@ export default function More() {
           <PressableScale
             onClick={() => run('csv', exportCsv, (n) => `CSV salvo · ${n} lugares.`)}
             disabled={busy === 'csv'}
-            data-last=""
           >
             <span className="place-info-icon"><Icon name="download" size={16} /></span>
             <span style={{ flex: 1, textAlign: 'left' }}>
               <span className="t-cardTitle" style={{ display: 'block', fontSize: 15 }}>Exportar planilha (CSV)</span>
               <MetaLabel>Para abrir no Excel ou no Sheets</MetaLabel>
             </span>
+          </PressableScale>
+
+          {/* Conserto da importação sem datas: ela carimbava o dia da própria
+              importação em todas as visitas, e o acervo inteiro virava um pico
+              único no gráfico de ritmo. */}
+          <PressableScale onClick={checkDates} data-last="">
+            <span className="place-info-icon"><Icon name="calendar" size={16} /></span>
+            <span style={{ flex: 1, textAlign: 'left' }}>
+              <span className="t-cardTitle" style={{ display: 'block', fontSize: 15 }}>Espalhar datas das visitas</span>
+              <MetaLabel>Para o que a importação empilhou num dia só</MetaLabel>
+            </span>
+            <Icon name="chevron" size={12} />
           </PressableScale>
         </div>
         </section>
@@ -171,6 +212,25 @@ export default function More() {
           Lugares · Atlas pessoal
         </p>
       </ScrollArea>
+
+      <Sheet open={!!confirmDates} onClose={() => setConfirmDates(null)} title="Espalhar datas das visitas">
+        <p className="t-body tsec" style={{ marginTop: 0 }}>
+          {confirmDates?.visits.length} visitas estão carimbadas no dia em que a planilha foi importada
+          {confirmDates?.days.length === 1
+            ? ` (${new Date(confirmDates.days[0].day + 'T12:00:00').toLocaleDateString('pt-BR')})`
+            : ` (${confirmDates?.days.length} dias de importação)`}.
+          Elas serão sorteadas entre <strong>01/01/2020 e hoje</strong>, em ordem dentro de cada lugar.
+        </p>
+        <p className="t-body tsec">
+          As datas reais não existem em lugar nenhum — isto é uma reconstrução, feita para o histórico
+          ter a forma de um histórico em vez de um pico único. Notas, fotos e comentários das visitas
+          não são tocados, e você pode reescrever qualquer data à mão depois.
+        </p>
+        <div style={{ display: 'flex', gap: 8, marginTop: 'var(--space-lg)' }}>
+          <PressableScale onClick={() => setConfirmDates(null)} className="btn btn-ghost" style={{ flex: 1 }}>Cancelar</PressableScale>
+          <PressableScale onClick={runRedistribute} className="btn btn-grad" style={{ flex: 1 }}>Espalhar</PressableScale>
+        </div>
+      </Sheet>
 
       <Sheet open={confirmClear} onClose={() => setConfirmClear(false)} title="Apagar todos os lugares">
         <p className="t-body tsec" style={{ marginTop: 0 }}>
