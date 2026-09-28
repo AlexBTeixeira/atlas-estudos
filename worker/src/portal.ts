@@ -1,0 +1,299 @@
+/**
+ * Ponte de LEITURA com o portal das faculdades (FIA / PUCRS, plataforma UOL
+ * EdTech).
+ *
+ * O Worker nunca fala com o portal: quem fala é o agente local
+ * (`python fia_cli.py agente`, no projeto `pos`), que guarda o cookie da sessão
+ * só no próprio `.env`. Aqui ficam a fila de tarefas de LEITURA (app → agentes),
+ * o registro das máquinas e a ingestão do progresso que os agentes leem.
+ *
+ * A fila tem um tipo de tarefa, `sync`: LER o portal (disciplinas, aulas, tempo
+ * registrado) e espelhar aqui. Nenhuma tarefa daqui escreve no portal.
+ *
+ * VÁRIAS MÁQUINAS: cada agente se apresenta com um id próprio.
+ *  1. `claimJob` é UM `UPDATE … WHERE id = (SELECT …) RETURNING *`. O D1
+ *     serializa escritas, então duas máquinas pedindo ao mesmo tempo nunca
+ *     pegam o mesmo job.
+ *  2. No máximo uma leitura rodando por perfil em todas as máquinas juntas —
+ *     duas leituras da mesma conta ao mesmo tempo só dobram as requisições ao
+ *     portal para chegar no mesmo resultado.
+ *
+ * Se uma máquina some no meio de um job, o heartbeat para; depois de `STALE_MS`
+ * o job volta para a fila e qualquer outra máquina retoma do zero (uma leitura
+ * não tem estado a preservar).
+ *
+ * NADA aqui cria curso: o progresso só entra em disciplinas de um curso
+ * EXISTENTE mapeado ao perfil (Configurações → Portal).
+ */
+import { userError } from './places'
+import { assertCourse, getPortalConfig, isProfile, type DisciplinesEnv, type Profile } from './disciplines'
+
+const nowISO = () => new Date().toISOString()
+
+/** Heartbeat mais velho que isto = job abandonado (volta para a fila). */
+export const STALE_MS = 3 * 60 * 1000
+/** Agente sem contato há mais que isto aparece como offline. */
+export const ONLINE_MS = 75 * 1000
+
+const KINDS = new Set(['sync', 'assistir'])
+const ACTIVE = "('fila','rodando')"
+
+const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString()
+
+function parseJson(raw: any, fallback: any) {
+  if (raw && typeof raw === 'object') return raw
+  try { return JSON.parse(raw || '') } catch { return fallback }
+}
+
+function hydrateJob(j: any) {
+  if (!j) return j
+  return { ...j, options: parseJson(j.options, {}), progress: parseJson(j.progress, {}) }
+}
+
+// ---------------------------------------------------------------- agentes
+
+export async function agentHello(env: DisciplinesEnv, a: any) {
+  const id = String(a?.agent_id || '').trim()
+  if (!/^[\w-]{6,64}$/.test(id)) throw userError('agent_id inválido.', 422)
+  const profiles = (Array.isArray(a?.profiles) ? a.profiles : []).filter(isProfile)
+  const name = String(a?.name || id).slice(0, 80)
+  const now = nowISO()
+  await env.DB.prepare(
+    `INSERT INTO portal_agents (id,name,profiles,version,current_job_id,last_seen_at,created_at)
+     VALUES (?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET name=excluded.name, profiles=excluded.profiles,
+       version=excluded.version, current_job_id=excluded.current_job_id, last_seen_at=excluded.last_seen_at`
+  ).bind(id, name, JSON.stringify(profiles), a?.version || null, a?.current_job_id || null, now, now).run()
+  return { id, name, profiles }
+}
+
+export async function listAgents(env: DisciplinesEnv) {
+  const { results } = await env.DB.prepare('SELECT * FROM portal_agents ORDER BY last_seen_at DESC').all<any>()
+  const limit = iso(ONLINE_MS)
+  return (results || []).map((a) => ({
+    ...a,
+    profiles: parseJson(a.profiles, []),
+    online: (a.last_seen_at || '') >= limit
+  }))
+}
+
+export async function forgetAgent(env: DisciplinesEnv, id: string) {
+  await env.DB.prepare('DELETE FROM portal_agents WHERE id = ?').bind(id).run()
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------- jobs (lado do app)
+
+export async function createJob(env: DisciplinesEnv, j: any) {
+  const id = String(j?.id || crypto.randomUUID())
+  const kind = String(j?.kind || '')
+  if (!KINDS.has(kind)) throw userError('Tipo de tarefa desconhecido.', 422)
+
+  let profile: Profile | null = isProfile(j?.profile) ? j.profile : null
+  const disciplineId: string | null = j?.discipline_id || null
+  if (disciplineId) {
+    const d: any = await env.DB.prepare('SELECT id, portal_key FROM disciplines WHERE id = ?').bind(disciplineId).first()
+    if (!d) throw userError('Disciplina não encontrada no servidor.', 422)
+    const p = String(d.portal_key || '').split(':')[0]
+    if (isProfile(p)) profile = p
+  }
+  if (!profile) throw userError('Informe o perfil (fia ou pucrs).', 422)
+
+  const target = j?.target_agent_id ? String(j.target_agent_id) : null
+
+  // Uma leitura por perfil já basta: se já há uma na fila ou rodando, aproveita.
+  const dup: any = await env.DB.prepare(
+    `SELECT id FROM portal_jobs WHERE status IN ${ACTIVE} AND kind = ? AND profile = ?`
+  ).bind(kind, profile).first()
+  if (dup) throw userError('Já existe uma leitura deste programa na fila ou em andamento.', 409)
+
+  const now = nowISO()
+  await env.DB.prepare(
+    `INSERT INTO portal_jobs (id,profile,kind,discipline_id,options,target_agent_id,status,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,'fila',?,?)`
+  ).bind(id, profile, kind, disciplineId, '{}', target, now, now).run()
+  return hydrateJob(await env.DB.prepare('SELECT * FROM portal_jobs WHERE id = ?').bind(id).first())
+}
+
+export async function listJobs(env: DisciplinesEnv, { disciplineId }: { disciplineId?: string | null } = {}) {
+  let jobsQ
+  if (disciplineId) {
+    const d: any = await env.DB.prepare('SELECT portal_key FROM disciplines WHERE id = ?').bind(disciplineId).first()
+    const profile = String(d?.portal_key || '').split(':')[0]
+    jobsQ = env.DB.prepare(
+      `SELECT * FROM portal_jobs WHERE discipline_id = ? OR (kind='sync' AND profile = ?)
+       ORDER BY CASE WHEN status IN ${ACTIVE} THEN 0 ELSE 1 END, created_at DESC LIMIT 15`
+    ).bind(disciplineId, isProfile(profile) ? profile : '')
+  } else {
+    jobsQ = env.DB.prepare(
+      `SELECT * FROM portal_jobs ORDER BY CASE WHEN status IN ${ACTIVE} THEN 0 ELSE 1 END, created_at DESC LIMIT 30`
+    )
+  }
+  const [{ results }, agents, config] = await Promise.all([jobsQ.all<any>(), listAgents(env), getPortalConfig(env)])
+  return { jobs: (results || []).map(hydrateJob), agents, config, now: nowISO() }
+}
+
+export async function cancelJob(env: DisciplinesEnv, id: string) {
+  const now = nowISO()
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE portal_jobs SET status='cancelada', finished_at=?, updated_at=? WHERE id=? AND status='fila'`).bind(now, now, id),
+    env.DB.prepare(`UPDATE portal_jobs SET cancel_requested=1, updated_at=? WHERE id=? AND status='rodando'`).bind(now, id)
+  ])
+  return hydrateJob(await env.DB.prepare('SELECT * FROM portal_jobs WHERE id = ?').bind(id).first())
+}
+
+export async function clearFinishedJobs(env: DisciplinesEnv) {
+  await env.DB.prepare(`DELETE FROM portal_jobs WHERE status NOT IN ${ACTIVE}`).run()
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------- jobs (lado do agente)
+
+async function requeueStale(env: DisciplinesEnv) {
+  const now = nowISO()
+  await env.DB.prepare(
+    `UPDATE portal_jobs SET status='fila', agent_id=NULL, heartbeat_at=NULL, updated_at=?,
+       error='A máquina que rodava esta leitura parou de responder; ela voltou para a fila.'
+     WHERE status='rodando' AND (heartbeat_at IS NULL OR heartbeat_at < ?)`
+  ).bind(now, iso(STALE_MS)).run()
+  await env.DB.prepare(
+    `UPDATE portal_jobs SET status='cancelada', finished_at=?, updated_at=? WHERE status='fila' AND cancel_requested=1`
+  ).bind(now, now).run()
+}
+
+export async function claimJob(env: DisciplinesEnv, a: any) {
+  const agent = await agentHello(env, a)
+  await requeueStale(env)
+  if (!agent.profiles.length) return { job: null }
+
+  const now = nowISO()
+  const marks = agent.profiles.map(() => '?').join(',')
+  const job: any = await env.DB.prepare(
+    `UPDATE portal_jobs
+        SET status='rodando', agent_id=?, started_at=IFNULL(started_at, ?), heartbeat_at=?,
+            attempts=attempts+1, updated_at=?
+      WHERE id = (
+        SELECT j.id FROM portal_jobs j
+         WHERE j.status='fila'
+           AND j.profile IN (${marks})
+           AND (j.target_agent_id IS NULL OR j.target_agent_id = ?)
+           AND NOT EXISTS (
+                 SELECT 1 FROM portal_jobs r
+                  WHERE r.status='rodando' AND r.profile=j.profile)
+         ORDER BY j.created_at
+         LIMIT 1)
+        AND status='fila'
+      RETURNING *`
+  ).bind(agent.id, now, now, now, ...agent.profiles, agent.id).first()
+
+  if (!job) return { job: null }
+  await env.DB.prepare('UPDATE portal_agents SET current_job_id=? WHERE id=?').bind(job.id, agent.id).run()
+  return { job: hydrateJob(job) }
+}
+
+/** Heartbeat + progresso do job. A resposta diz ao agente se deve parar. */
+export async function jobProgress(env: DisciplinesEnv, id: string, p: any) {
+  const agentId = String(p?.agent_id || '')
+  const now = nowISO()
+  const res = await env.DB.prepare(
+    `UPDATE portal_jobs SET heartbeat_at=?, progress=?, log_tail=?, updated_at=?
+      WHERE id=? AND status='rodando' AND agent_id=?`
+  ).bind(now, JSON.stringify(p?.progress || {}), String(p?.log_tail || '').slice(-4000), now, id, agentId).run()
+  await env.DB.prepare('UPDATE portal_agents SET last_seen_at=? WHERE id=?').bind(now, agentId).run()
+
+  if (!res.meta?.changes) return { lost: true, cancel: true }
+  const row: any = await env.DB.prepare('SELECT cancel_requested FROM portal_jobs WHERE id=?').bind(id).first()
+  return { lost: false, cancel: !!row?.cancel_requested }
+}
+
+export async function finishJob(env: DisciplinesEnv, id: string, p: any) {
+  const agentId = String(p?.agent_id || '')
+  const status = ['concluida', 'falhou', 'cancelada'].includes(p?.status) ? p.status : 'falhou'
+  const now = nowISO()
+  await env.DB.prepare(
+    `UPDATE portal_jobs SET status=?, error=?, progress=?, log_tail=?, finished_at=?, heartbeat_at=?, updated_at=?
+      WHERE id=? AND agent_id=? AND status='rodando'`
+  ).bind(
+    status, p?.error ? String(p.error).slice(0, 1000) : null,
+    JSON.stringify(p?.progress || {}), String(p?.log_tail || '').slice(-4000),
+    now, now, now, id, agentId
+  ).run()
+  await env.DB.prepare('UPDATE portal_agents SET current_job_id=NULL, last_seen_at=? WHERE id=?').bind(now, agentId).run()
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------- progresso lido do portal
+
+/**
+ * Recebe o mapa do portal que o agente leu (disciplinas → itens → partes) e
+ * espelha em `discipline_lessons`.
+ *
+ * Disciplina é casada por `portal_key` ('<perfil>:<número>'). Se ainda não
+ * existe, é criada DENTRO do curso mapeado ao perfil — e só se esse curso
+ * existir. Sem mapeamento, nada é criado e o agente recebe um erro claro.
+ */
+export async function ingestProgress(env: DisciplinesEnv, payload: any) {
+  const profile = payload?.profile
+  if (!isProfile(profile)) throw userError('Perfil inválido.', 422)
+  const cfg = await getPortalConfig(env)
+  const courseId = cfg[profile]
+  if (!courseId) {
+    throw userError(`O perfil "${profile}" não está ligado a nenhum curso. No app: Configurações → Portal → escolha o curso existente.`, 422)
+  }
+  await assertCourse(env, courseId)
+
+  const now = nowISO()
+  const summary = { disciplines_created: 0, disciplines_matched: 0, lessons: 0 }
+  const stmts: D1PreparedStatement[] = []
+
+  for (const d of Array.isArray(payload?.disciplines) ? payload.disciplines : []) {
+    const number = Number(d?.number)
+    if (!Number.isFinite(number)) continue
+    const key = `${profile}:${number}`
+    let disc: any = await env.DB.prepare('SELECT id FROM disciplines WHERE portal_key = ?').bind(key).first()
+    if (!disc) {
+      const newId = crypto.randomUUID()
+      await env.DB.prepare(
+        `INSERT INTO disciplines (id,course_id,number,title,status,portal_key,created_at,updated_at)
+         VALUES (?,?,?,?,'pendente',?,?,?)`
+      ).bind(newId, courseId, number, String(d.title || `Disciplina ${number}`).slice(0, 300), key, now, now).run()
+      disc = { id: newId }
+      summary.disciplines_created++
+    } else {
+      summary.disciplines_matched++
+    }
+
+    const items = Array.isArray(d?.items) ? d.items : []
+    items.forEach((it: any, position: number) => {
+      const itemId = String(it?.item_id || '')
+      if (!itemId) return
+      const parts = (Array.isArray(it.parts) ? it.parts : []).map((pt: any) => ({
+        parte_id: String(pt.parte_id || ''),
+        titulo: String(pt.titulo || ''),
+        docente: String(pt.docente || ''),
+        duracao_s: pt.duracao_s == null ? null : Math.round(Number(pt.duracao_s)),
+        posicao_s: Math.round(Number(pt.posicao_s) || 0)
+      }))
+      const duration = parts.reduce((acc: number, pt: any) => acc + (pt.duracao_s || 0), 0)
+      const registered = parts.reduce(
+        (acc: number, pt: any) => acc + Math.min(pt.posicao_s || 0, pt.duracao_s ?? pt.posicao_s ?? 0), 0
+      )
+      stmts.push(env.DB.prepare(
+        `INSERT INTO discipline_lessons (id,discipline_id,item_id,position,title,kind,duration_s,registered_s,parts,synced_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET discipline_id=excluded.discipline_id, position=excluded.position,
+           title=excluded.title, kind=excluded.kind, duration_s=excluded.duration_s,
+           registered_s=excluded.registered_s, parts=excluded.parts, synced_at=excluded.synced_at,
+           updated_at=excluded.updated_at`
+      ).bind(
+        `${profile}:${itemId}`, disc.id, itemId, position, String(it.title || '').slice(0, 300),
+        String(it.kind || 'Aula').slice(0, 40), parts.length ? duration : null,
+        parts.length ? Math.round(registered) : null, JSON.stringify(parts), now, now
+      ))
+      summary.lessons++
+    })
+  }
+
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50))
+  return summary
+}

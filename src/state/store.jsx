@@ -17,7 +17,12 @@ export function AppProvider({ children }) {
   // pessoa estava, nao no menu.
   const [app, setAppState] = useState('hub')
   const [tab, setTabState] = useState('today')
-  const [overlay, setOverlay] = useState(null) // { type: 'course'|'note', id }
+  // Pilha de telas sobrepostas ({ type: 'course'|'discipline'|'note', id }).
+  // Pilha, e não uma só: do programa se abre a disciplina e dela a nota —
+  // voltar da nota tem de cair na disciplina, não na lista de Cursos.
+  const [overlayStack, setOverlayStack] = useState([])
+  const overlay = overlayStack[overlayStack.length - 1] || null
+  const setOverlay = useCallback((v) => setOverlayStack(v ? [v] : []), [])
   const [theme, setTheme] = useState('auto')
   const [headerNav, setHeaderNavState] = useState(false) // desktop: navegação em header no topo (vs. trilha lateral)
   const [toasts, setToasts] = useState([]) // fila unificada: conquistas + avisos efêmeros
@@ -142,9 +147,16 @@ export function AppProvider({ children }) {
     return () => { clearTimeout(t); document.removeEventListener('visibilitychange', onVisible) }
   }, [ready, runTaskReminders])
 
-  const openCourse = useCallback((id) => setOverlay({ type: 'course', id }), [])
-  const openNote = useCallback((id) => setOverlay({ type: 'note', id }), [])
-  const closeOverlay = useCallback(() => setOverlay(null), [])
+  // Abrir empilha; abrir a MESMA tela que já está no topo não duplica.
+  const pushOverlay = useCallback((next) => setOverlayStack((st) => {
+    const top = st[st.length - 1]
+    if (top && top.type === next.type && top.id === next.id) return st
+    return [...st, next].slice(-8)
+  }), [])
+  const openCourse = useCallback((id) => pushOverlay({ type: 'course', id }), [pushOverlay])
+  const openDiscipline = useCallback((id) => pushOverlay({ type: 'discipline', id }), [pushOverlay])
+  const openNote = useCallback((id) => pushOverlay({ type: 'note', id }), [pushOverlay])
+  const closeOverlay = useCallback(() => setOverlayStack((st) => st.slice(0, -1)), [])
 
   /**
    * Trocar de aba SEMPRE fecha o overlay aberto (detalhe de curso/nota).
@@ -179,7 +191,7 @@ export function AppProvider({ children }) {
 
   const value = {
     app, setApp, goHub,
-    tab, setTab, overlay, openCourse, openNote, closeOverlay, goSession,
+    tab, setTab, overlay, openCourse, openDiscipline, openNote, closeOverlay, goSession,
     theme, changeTheme, headerNav, setHeaderNav,
     toasts, celebrate, notify, dismissToast, needsAuth, ready, db,
     syncNow, syncing

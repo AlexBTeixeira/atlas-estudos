@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getSetting, setSetting } from '../db/db.js'
 import { updateCourse, pullFromServer, pushAllToServer, wipeLocalData, backfillNoteTags, notesMissingTags, findOrphans } from '../db/repo.js'
-import { getAppToken, setAppToken, outboxSnapshot, discardOutbox, discardStuckOutbox } from '../api/client.js'
+import { api, getAppToken, setAppToken, outboxSnapshot, discardOutbox, discardStuckOutbox } from '../api/client.js'
 import { ACHIEVEMENTS } from '../lib/gamification.js'
 import { exportBackup, importBackup } from '../lib/backup.js'
 import { useApp } from '../state/store.jsx'
@@ -11,6 +11,8 @@ import CategoryGlyph from '../components/CategoryGlyph.jsx'
 import ReviewBackfill from '../components/ReviewBackfill.jsx'
 import { getReviewGoal, setReviewGoal } from '../db/review-repo.js'
 import { DEFAULT_GOAL_ITEMS } from '../lib/review.js'
+import { localPortalConfig, savePortalConfig } from '../db/discipline-repo.js'
+import { PROFILES } from '../lib/disciplines.js'
 
 export default function Settings() {
   const { theme, changeTheme, headerNav, setHeaderNav, notify, syncNow, syncing } = useApp()
@@ -333,6 +335,19 @@ export default function Settings() {
         </div>
         </section>
 
+        {/* Portal das faculdades: liga cada perfil (FIA/PUCRS) a um curso existente */}
+        <section className="section">
+        <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Portal (progresso das faculdades)</MetaLabel>
+        <div className="card card-pad">
+          <p className="t-body tsec section-note">
+            Escolha qual curso corresponde a cada faculdade. É o que liga as disciplinas e o
+            progresso lido do portal (pelo <code>fia_cli.py agente</code>) ao curso certo.
+            Nenhum curso é criado automaticamente.
+          </p>
+          <PortalConfig notify={notify} />
+        </div>
+        </section>
+
         {/* Meta DIÁRIA de revisão — separada das metas semanais por curso */}
         <section className="section">
         <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Meta diária de revisão</MetaLabel>
@@ -452,6 +467,57 @@ export default function Settings() {
         </div>
       </ScrollArea>
     </Screen>
+  )
+}
+
+/** Liga cada perfil do portal (FIA, PUCRS) a um curso existente. */
+function PortalConfig({ notify }) {
+  const courses = useLiveQuery(() => db.courses.filter((c) => !c.archived).toArray(), [], [])
+  const [cfg, setCfg] = useState(null)
+  const [saving, setSaving] = useState('')
+
+  useEffect(() => {
+    localPortalConfig().then(setCfg)
+    api.portal.getConfig().then((c) => { setCfg(c); setSetting('portal_config', c) }).catch(() => {})
+  }, [])
+
+  async function pick(profile, courseId) {
+    setSaving(profile)
+    try {
+      const next = await savePortalConfig({ [profile]: courseId })
+      setCfg(next)
+    } catch (e) {
+      notify?.(e?.detail || e?.message || 'Não foi possível salvar. Rode a migração 0006 no servidor.')
+    } finally { setSaving('') }
+  }
+
+  if (!courses?.length) return <p className="t-body tsec" style={{ marginTop: 8 }}>Crie os cursos (FIA e PUCRS) primeiro.</p>
+  const current = cfg || { fia: null, pucrs: null }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', marginTop: 'var(--space-sm)' }}>
+      {PROFILES.map((p) => (
+        <div key={p.value}>
+          <span className="t-label tsec" style={{ display: 'block', marginBottom: 6 }}>
+            {p.label}{saving === p.value ? ' · salvando…' : ''}
+          </span>
+          <div style={{ display: 'flex', gap: 'var(--space-xs)', flexWrap: 'wrap' }}>
+            <PressableScale onClick={() => pick(p.value, null)} className="chip" data-active={!current[p.value]}>Nenhum</PressableScale>
+            {courses.map((c) => (
+              <PressableScale
+                key={c.id}
+                onClick={() => pick(p.value, c.id)}
+                className="chip chip-wrap" data-active={current[p.value] === c.id}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <CategoryGlyph shape={c.shape} size={15} active={current[p.value] === c.id} />
+                {c.name}
+              </PressableScale>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 

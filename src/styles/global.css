@@ -1,6 +1,7 @@
 @import './tokens.css';
 @import './views.css'; /* telas de Notas (lista) e Grafo */
 @import './review.css'; /* tela de Revisão (repetição espaçada) e o player */
+@import './disciplines.css'; /* programas, disciplinas, arquivos e portal */
 
 * { box-sizing: border-box; }
 

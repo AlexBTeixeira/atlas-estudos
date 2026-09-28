@@ -9,6 +9,8 @@ import { unlockSlug } from '../lib/gamification.js'
 import { toMarkers, fromMarkers, expandPlaceholders, handleImagePaste, placeholderIds } from '../lib/images.js'
 import { noteConnections } from '../lib/graph.js'
 import { generateReviewForNote, syncItemsCourse, deleteReviewItem, resetReviewItem } from '../db/review-repo.js'
+import { linkNoteToDiscipline } from '../db/discipline-repo.js'
+import { disciplineName, compareDisciplines } from '../lib/disciplines.js'
 import { KIND_LABEL, parseOptions } from '../lib/review.js'
 import { useApp } from '../state/store.jsx'
 import { MetaLabel, PressableScale } from '../components/primitives.jsx'
@@ -21,6 +23,7 @@ export default function NoteDetail({ id, onClose }) {
   const note = useLiveQuery(() => db.notes.get(id), [id])
   const courses = useLiveQuery(() => db.courses.filter((c) => !c.archived).toArray(), [], [])
   const allNotes = useLiveQuery(() => db.notes.toArray(), [], [])
+  const disciplines = useLiveQuery(() => (note?.course_id ? db.disciplines.where('course_id').equals(note.course_id).toArray() : Promise.resolve([])), [note?.course_id], [])
   const reviewItems = useLiveQuery(() => db.review_items.where('note_id').equals(id).toArray(), [id], [])
   const [tab, setTab] = useState('original') // 'original' | 'enriched'
   const [busy, setBusy] = useState(null) // 'ai' | 'export'
@@ -108,10 +111,11 @@ export default function NoteDetail({ id, onClose }) {
   }
 
   function linkCourse(course_id) {
-    saveNote({ id, course_id })
+    // Trocar de curso solta a disciplina (ela pertence a um curso).
+    saveNote({ id, course_id, discipline_id: null })
     // As questões/flashcards herdam o curso da nota: sem isto, o filtro por curso
     // na Revisão ignoraria o material de uma nota revinculada depois.
-    syncItemsCourse(id, course_id)
+    syncItemsCourse(id, course_id, null)
   }
 
   // Retoma o estudo a partir desta nota: abre uma sessão vinculada (continua a captura).
@@ -215,6 +219,21 @@ export default function NoteDetail({ id, onClose }) {
           ))}
         </div>
       </div>
+
+      {/* Disciplina (quando o curso tem disciplinas) */}
+      {note.course_id && (disciplines?.length ?? 0) > 0 && (
+        <div style={{ marginBottom: 'var(--space-md)' }}>
+          <MetaLabel>Disciplina</MetaLabel>
+          <div style={{ display: 'flex', gap: 'var(--space-xs)', flexWrap: 'wrap', marginTop: 6 }}>
+            <PressableScale onClick={() => linkNoteToDiscipline(id, null)} className="chip" data-active={!note.discipline_id}>Nenhuma</PressableScale>
+            {disciplines.slice().sort(compareDisciplines).map((d) => (
+              <PressableScale key={d.id} onClick={() => linkNoteToDiscipline(id, d.id)} className="chip chip-wrap" data-active={note.discipline_id === d.id}>
+                {disciplineName(d)}
+              </PressableScale>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Tags (curadoria por IA) */}
       {parseTags(note.tags).length > 0 && (

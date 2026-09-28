@@ -194,6 +194,47 @@ export const api = {
     return res.json()
   },
 
+  // ---- Disciplinas (programas FIA / PUCRS) ----
+  getDisciplinesBundle: () => req('/disciplines/bundle'),
+
+  /**
+   * Sobe um arquivo de disciplina direto para o R2 (bytes crus, fora do outbox —
+   * mesmo motivo das fotos). `sha256` deixa o Worker reconhecer o mesmo arquivo
+   * reenviado e devolver a linha que já existe em vez de duplicar.
+   */
+  uploadFile: async ({ id, discipline_id, name, kind, sha256, blob }) => {
+    const headers = { 'Content-Type': blob.type || 'application/octet-stream' }
+    const token = getAppToken()
+    if (token) headers['Authorization'] = `Bearer ${token}`
+    const params = new URLSearchParams({ discipline_id, name, kind: kind || 'outro' })
+    if (sha256) params.set('sha256', sha256)
+    const res = await fetch(`${BASE}/files/${id}?${params}`, { method: 'PUT', headers, body: blob })
+    if (!res.ok) {
+      let detail = ''
+      try { detail = (await res.json()).error || '' } catch {}
+      if (res.status === 401) signalAuth(true)
+      const e = new Error(`${res.status} ${detail}`.trim())
+      e.status = res.status
+      e.detail = detail
+      throw e
+    }
+    return res.json()
+  },
+  patchFile: (id, patch) => req(`/files/${id}`, { method: 'PATCH', body: patch }),
+
+  // ---- Portal (fila de tarefas para os agentes locais) ----
+  // Não passa pelo outbox: um pedido de "registrar aula" é uma ação com
+  // resposta imediata (fila, rodando, falhou), não um dado a sincronizar depois.
+  portal: {
+    jobs: (discipline_id) => req('/portal/jobs' + (discipline_id ? `?discipline_id=${encodeURIComponent(discipline_id)}` : '')),
+    createJob: (job) => req('/portal/jobs', { method: 'POST', body: job }),
+    cancelJob: (id) => req(`/portal/jobs/${id}/cancel`, { method: 'POST', body: {} }),
+    clearFinished: () => req('/portal/jobs', { method: 'DELETE' }),
+    forgetAgent: (id) => req(`/portal/agents/${id}`, { method: 'DELETE' }),
+    getConfig: () => req('/portal/config'),
+    setConfig: (patch) => req('/portal/config', { method: 'POST', body: patch })
+  },
+
   // ---- Stats agregados (o Worker recomputa sobre o D1) ----
   stats: () => req('/stats')
 }
@@ -223,7 +264,8 @@ const COALESCE = new Set([
   'note:upsert', 'course:upsert', 'goal:upsert', 'task:upsert',
   'session:upsert', 'review_item:upsert',
   'place:upsert', 'place_visit:upsert', 'place_photo:upsert',
-  'place_list:upsert', 'place_category:upsert', 'place_subtype:upsert'
+  'place_list:upsert', 'place_category:upsert', 'place_subtype:upsert',
+  'discipline:upsert'
 ])
 
 export async function enqueue(entity, op, payload, ref_id) {
@@ -310,7 +352,8 @@ const ENTITY_LABEL = {
   session: 'Sessão', review_item: 'Revisão', review_log: 'Resposta',
   place: 'Lugar', place_visit: 'Visita', place_photo: 'Foto',
   place_list: 'Lista', place_category: 'Categoria', place_subtype: 'Subtipo',
-  place_achievement: 'Conquista'
+  place_achievement: 'Conquista',
+  discipline: 'Disciplina', file: 'Arquivo'
 }
 
 /**
@@ -375,9 +418,15 @@ const OUTBOX_ROUTES = {
   'place_category:upsert': '/places/categories',
   'place_subtype:upsert': '/places/subtypes',
   'place_achievement:upsert': '/places/achievements',
+  'discipline:upsert': '/disciplines',
+  'file:delete': { method: 'DELETE', path: (item) => `/files/${item.ref_id}` },
   'session:upsert': '/sessions/sync',
   'session:delete': { method: 'DELETE', path: (item) => `/sessions/${item.ref_id}` }
 }
+
+/** URL de um arquivo no R2. O cookie `atlas_token` cobre `<iframe>` e `<a>`. */
+export const fileUrl = (id, { download = false } = {}) =>
+  `${BASE}/files/${id}${download ? '?download=1' : ''}`
 
 // Sincroniza ao reconectar.
 if (typeof window !== 'undefined') {

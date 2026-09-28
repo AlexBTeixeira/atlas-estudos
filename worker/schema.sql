@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS study_sessions (
   ended_at      TEXT,
   focus_seconds INTEGER NOT NULL DEFAULT 0,
   note_id       TEXT REFERENCES notes(id),
+  discipline_id TEXT,                   -- 0006: disciplina (opcional)
   created_at    TEXT NOT NULL
 );
 
@@ -49,6 +50,7 @@ CREATE TABLE IF NOT EXISTS notes (
   tags           TEXT NOT NULL DEFAULT '[]',
   notion_page_id TEXT,
   notion_url     TEXT,
+  discipline_id  TEXT,                 -- 0006: disciplina (opcional)
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 );
@@ -63,6 +65,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   priority      TEXT NOT NULL DEFAULT 'media',   -- baixa | media | alta
   status        TEXT NOT NULL DEFAULT 'pending', -- pending | done
   completed_at  TEXT,
+  discipline_id TEXT,                            -- 0006: disciplina (opcional)
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL DEFAULT ''
 );
@@ -88,6 +91,7 @@ CREATE TABLE IF NOT EXISTS review_items (
   last_reviewed_at TEXT,
   state            TEXT NOT NULL DEFAULT 'new',                   -- new | learning | review
   suspended        INTEGER NOT NULL DEFAULT 0,
+  discipline_id    TEXT,                                          -- 0006: desnormalizado da nota
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL DEFAULT ''
 );
@@ -262,6 +266,97 @@ CREATE INDEX IF NOT EXISTS idx_places_status      ON places(status);
 CREATE INDEX IF NOT EXISTS idx_places_updated     ON places(updated_at);
 CREATE INDEX IF NOT EXISTS idx_places_subtype     ON places(subtype);
 CREATE INDEX IF NOT EXISTS idx_place_subtypes_cat ON place_subtypes(category);
+
+-- ---------------------------------------------------------------- 0006
+-- Disciplinas, arquivos (R2) e a fila do agente do portal. Ver worker/migrations/0006.
+CREATE TABLE IF NOT EXISTS disciplines (
+  id              TEXT PRIMARY KEY,
+  course_id       TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  number          INTEGER,
+  title           TEXT NOT NULL,
+  professor       TEXT,
+  period          TEXT,                                  -- 'YYYY-MM'
+  status          TEXT NOT NULL DEFAULT 'pendente',      -- pendente | cursando | concluida
+  portal_key      TEXT,
+  notion_page_id  TEXT,
+  notion_url      TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_disciplines_course ON disciplines(course_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_disciplines_portal ON disciplines(portal_key) WHERE portal_key IS NOT NULL;
+
+-- Itens do portal (aulas, e-books, assignments…). Espelho do crawler: quem
+-- escreve é SÓ o agente, então não há last-write-wins aqui — a última leitura
+-- do portal é a verdade.
+CREATE TABLE IF NOT EXISTS discipline_lessons (
+  id              TEXT PRIMARY KEY,                      -- '<perfil>:<item_id>'
+  discipline_id   TEXT NOT NULL REFERENCES disciplines(id) ON DELETE CASCADE,
+  item_id         TEXT NOT NULL,
+  position        INTEGER NOT NULL DEFAULT 0,
+  title           TEXT NOT NULL,
+  kind            TEXT NOT NULL DEFAULT 'Aula',
+  duration_s      INTEGER,
+  registered_s    INTEGER,
+  parts           TEXT NOT NULL DEFAULT '[]',            -- JSON [{parte_id,titulo,docente,duracao_s,posicao_s}]
+  synced_at       TEXT,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lessons_discipline ON discipline_lessons(discipline_id);
+
+-- Arquivo no R2 (bucket FILES). O D1 guarda só o metadado.
+CREATE TABLE IF NOT EXISTS files (
+  id              TEXT PRIMARY KEY,
+  course_id       TEXT REFERENCES courses(id) ON DELETE CASCADE,
+  discipline_id   TEXT REFERENCES disciplines(id) ON DELETE CASCADE,
+  name            TEXT NOT NULL,
+  kind            TEXT NOT NULL DEFAULT 'outro',         -- slides | ebook | legenda | complementar | figura | outro
+  mime            TEXT NOT NULL,
+  size            INTEGER NOT NULL DEFAULT 0,
+  sha256          TEXT,
+  r2_key          TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_files_discipline ON files(discipline_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_files_sha ON files(discipline_id, sha256) WHERE sha256 IS NOT NULL;
+
+-- Máquinas que rodam `python fia_cli.py agente`. Pode haver várias: cada uma
+-- se identifica por um id próprio (gerado e guardado no .env do pos).
+CREATE TABLE IF NOT EXISTS portal_agents (
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  profiles        TEXT NOT NULL DEFAULT '[]',            -- JSON: perfis que esta máquina atende
+  version         TEXT,
+  current_job_id  TEXT,
+  last_seen_at    TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+
+-- Fila app → agentes.
+CREATE TABLE IF NOT EXISTS portal_jobs (
+  id               TEXT PRIMARY KEY,
+  profile          TEXT NOT NULL,                        -- fia | pucrs
+  kind             TEXT NOT NULL,                        -- sync (ler o portal) | assistir (registrar tempo)
+  discipline_id    TEXT,
+  lesson_item_id   TEXT,
+  options          TEXT NOT NULL DEFAULT '{}',
+  target_agent_id  TEXT,                                 -- NULL = qualquer máquina
+  agent_id         TEXT,                                 -- quem pegou
+  status           TEXT NOT NULL DEFAULT 'fila',         -- fila | rodando | concluida | falhou | cancelada
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  progress         TEXT NOT NULL DEFAULT '{}',
+  log_tail         TEXT NOT NULL DEFAULT '',
+  error            TEXT,
+  heartbeat_at     TEXT,
+  started_at       TEXT,
+  finished_at      TEXT,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON portal_jobs(status, profile);
+CREATE INDEX IF NOT EXISTS idx_jobs_created ON portal_jobs(created_at);
 
 INSERT OR IGNORE INTO gamification (id, xp_total, streak_count, streak_last_day, updated_at)
 VALUES (1, 0, 0, NULL, datetime('now'));
