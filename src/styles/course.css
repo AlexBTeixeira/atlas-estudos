@@ -1,0 +1,312 @@
+/* =========================================================================
+   Telas-painel de detalhe: curso (CourseDetail) e disciplina (DisciplineDetail).
+   As duas usam as mesmas peças (components/DetailBits.jsx) e estas classes.
+   Responde à largura do PRÓPRIO container, não da janela: a mesma tela vive
+   ao lado da trilha lateral (menos largura) ou sob o header (mais), e o ponto
+   em que duas colunas cabem depende disso, não do monitor.
+   ========================================================================= */
+
+.cd-root { container: cd / inline-size; }
+
+/* ---------- Cabeçalho ---------- */
+.cd-hero { padding: var(--space-md); }
+.cd-hero-top {
+  display: grid; gap: var(--space-sm) var(--space-md); align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "ring info"
+    "seg  seg"
+    "act  act";
+}
+.cd-hero-ring { grid-area: ring; }
+.cd-hero-info { grid-area: info; min-width: 0; }
+.cd-seg, .cd-seg-slot { grid-area: seg; min-width: 0; }
+.cd-hero-actions { grid-area: act; }
+
+.cd-ring-pct {
+  font-family: var(--font-display); font-weight: 800; font-size: 22px; letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.cd-ring-pct small { font-size: 12px; font-weight: 700; color: var(--text-tertiary); margin-left: 1px; }
+.cd-hero-glyph {
+  width: 84px; height: 84px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--accent-subtle);
+}
+.cd-hero-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.cd-big-num {
+  font-family: var(--font-display); font-weight: 800; font-size: 34px; line-height: 36px;
+  letter-spacing: -0.04em; font-variant-numeric: tabular-nums;
+}
+.cd-big-unit { font-size: 14px; font-weight: 500; color: var(--text-secondary); }
+
+/* Situação: controle segmentado (três estados excludentes, sempre à vista). */
+.cd-seg {
+  display: flex; padding: 3px; gap: 2px;
+  background: var(--surface-muted); border-radius: var(--radius-pill);
+}
+.cd-seg button {
+  flex: 1; border: 0; background: transparent; cursor: pointer;
+  padding: 7px 12px; border-radius: var(--radius-pill);
+  font-family: var(--font-text); font-size: 13px; font-weight: 600; color: var(--text-secondary);
+  transition: background var(--motion-base) var(--ease-out), color var(--motion-base);
+}
+.cd-seg button[data-active] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+
+.cd-hero-link {
+  display: inline-block; margin-top: 6px; text-decoration: none;
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--brand-fallback);
+}
+.cd-attendance { display: flex; flex-direction: column; gap: 6px; }
+.cd-attendance .meter { height: 6px; }
+
+.cd-hero-actions { display: flex; gap: var(--space-xs); }
+.cd-hero-actions .btn { flex: 1; text-decoration: none; white-space: nowrap; }
+.cd-hero-actions .btn-primary { flex: 1.4; }
+
+.cd-stats {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: var(--space-md); padding-top: var(--space-md);
+  border-top: 1px solid var(--border); gap: var(--space-md) var(--space-sm);
+}
+.cd-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cd-stat-value {
+  font-family: var(--font-display); font-weight: 800; font-size: 20px; line-height: 24px;
+  letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cd-stat-label { color: var(--text-tertiary); }
+.cd-stat[data-alert] .cd-stat-label { color: var(--text); }
+.cd-stat[data-alert] .cd-stat-label::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--text); margin-right: 5px; vertical-align: 1px;
+}
+
+@container cd (min-width: 480px) {
+  .cd-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .cd-stat + .cd-stat { border-left: 1px solid var(--border); padding-left: var(--space-md); }
+}
+@container cd (min-width: 640px) {
+  .cd-hero { padding: var(--space-lg); }
+  .cd-hero-top {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "ring info act"
+      "ring seg  act";
+    row-gap: var(--space-sm);
+  }
+  .cd-hero-info { align-self: end; }
+  .cd-seg { justify-self: start; align-self: start; }
+  .cd-seg-slot { align-self: start; max-width: 420px; }
+  .cd-seg button { flex: 0 0 auto; }
+  .cd-hero-actions { flex-direction: column; min-width: 190px; }
+  .cd-big-num { font-size: 40px; line-height: 40px; }
+}
+
+.cd-hero-activity { margin-top: var(--space-md); }
+
+/* ---------- Faixa de atalhos (só em coluna única) ---------- */
+.cd-nav {
+  /* O `top` negativo desconta o padding do topo da área de rolagem: o sticky
+     gruda na borda do CONTEÚDO, e sem isso as linhas apareciam por cima da faixa. */
+  position: sticky; top: calc(-1 * var(--space-lg)); z-index: 5;
+  display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
+  margin: var(--space-md) calc(-1 * var(--gutter)) 0;
+  padding: 8px var(--gutter);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+}
+.cd-nav::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) { .cd-nav { top: calc(-1 * var(--space-md)); } }
+.cd-nav button {
+  flex-shrink: 0; border: 0; background: transparent; cursor: pointer;
+  padding: 7px 12px; border-radius: var(--radius-pill);
+  font-family: var(--font-text); font-size: 13px; font-weight: 600; color: var(--text-secondary);
+  transition: background var(--motion-base), color var(--motion-base);
+}
+.cd-nav button[data-active] { background: var(--accent); color: var(--accent-text); }
+
+/* ---------- Layout das seções ---------- */
+.cd-layout { display: flex; flex-direction: column; gap: var(--space-xl); margin-top: var(--space-lg); }
+.cd-main, .cd-aside { display: contents; }
+.cd-section { scroll-margin-top: 64px; min-width: 0; }
+
+@container cd (min-width: 860px) {
+  .cd-nav { display: none; }
+  .cd-layout {
+    display: grid; align-items: start; gap: var(--space-xl);
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    margin-top: var(--space-xl);
+  }
+  .cd-main, .cd-aside { display: flex; flex-direction: column; gap: var(--space-xl); min-width: 0; }
+  /* Em colunas, vale a ordem do DOM (a ordem do telefone é inline). */
+  .cd-section { order: 0 !important; }
+}
+
+.cd-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm);
+  margin-bottom: var(--space-sm); min-height: 32px;
+}
+.cd-title {
+  margin: 0; display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  font-family: var(--font-display); font-size: 19px; line-height: 22px; font-weight: 800; letter-spacing: -0.02em;
+}
+.cd-count { font-family: var(--font-mono); font-size: 12px; font-weight: 400; letter-spacing: 0.04em; color: var(--text-tertiary); }
+.cd-add {
+  display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius-pill);
+  padding: 6px 12px; min-height: 32px;
+  font-family: var(--font-text); font-size: 13px; font-weight: 700; color: var(--text-secondary);
+}
+.cd-add span { font-size: 16px; line-height: 1; }
+.cd-sub { margin: -4px 0 var(--space-sm); font-size: 13px; line-height: 19px; color: var(--text-secondary); }
+.cd-empty { margin: 0; font-size: 14px; line-height: 21px; color: var(--text-secondary); }
+
+.cd-empty-add {
+  width: 100%; display: flex; align-items: center; gap: var(--space-sm); text-align: left;
+  background: transparent; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg);
+  padding: var(--space-md); font-family: var(--font-text); font-size: 14px; line-height: 20px; color: var(--text-secondary);
+}
+.cd-empty-plus {
+  width: 30px; height: 30px; flex-shrink: 0; border-radius: 50%;
+  display: grid; place-items: center; background: var(--accent-subtle);
+  font-size: 18px; color: var(--text);
+}
+
+.cd-filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-bottom: var(--space-sm); padding-bottom: 2px; }
+.cd-filters::-webkit-scrollbar { display: none; }
+.cd-filters .chip { padding: 6px 12px; font-size: 13px; flex-shrink: 0; }
+.cd-chip-n { font-family: var(--font-mono); font-size: 11px; opacity: 0.7; }
+
+/* ---------- Disciplinas ---------- */
+.cd-disc-grid { display: grid; gap: var(--space-xs); grid-template-columns: minmax(0, 1fr); }
+@container cd (min-width: 540px) {
+  .cd-disc-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-sm); }
+}
+.cd-disc {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md) var(--space-sm) var(--space-sm);
+  text-align: left; align-items: start;
+}
+.cd-disc-num {
+  width: 40px; height: 40px; border-radius: var(--radius-md);
+  display: grid; place-items: center;
+  font-family: var(--font-mono); font-size: 14px; font-weight: 700; letter-spacing: 0.02em;
+  background: var(--surface-muted); color: var(--text-secondary);
+}
+.cd-disc[data-status='cursando'] .cd-disc-num { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--text); }
+.cd-disc[data-status='concluida'] .cd-disc-num { background: var(--accent); color: var(--accent-text); }
+.cd-disc-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cd-disc-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-tertiary);
+}
+.cd-disc[data-status='cursando'] .cd-disc-status { color: var(--text); }
+.cd-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--brand-gradient); }
+.cd-disc-title {
+  font-weight: 600; font-size: 15px; line-height: 20px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.cd-disc-meter { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.cd-disc-meter .meter { flex: 1; height: 5px; }
+.cd-disc-pct { font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); min-width: 32px; text-align: right; }
+
+/* ---------- Linhas (tarefas, metas, notas, sessões) ---------- */
+.cd-root .card.is-rows { overflow: hidden; }
+.cd-root .card.is-rows > * + * { border-top: 1px solid var(--border); }
+.cd-row { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); min-height: 56px; }
+.cd-row-body { flex: 1; min-width: 0; }
+.cd-row-link { cursor: pointer; transition: background var(--motion-base) var(--ease-out); }
+.cd-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cd-chevron { color: var(--text-tertiary); flex-shrink: 0; }
+
+/* Tarefa: no telefone o prazo sobe para cima do título (uma etiqueta que se
+   lê de relance); com largura, volta à direita, alinhado em coluna. */
+.cd-task {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-sm); row-gap: 4px;
+  grid-template-areas: "check due" "check body";
+}
+.cd-task > .task-check { grid-area: check; align-self: center; }
+.cd-task > .cd-task-body { grid-area: body; }
+.cd-task > .cd-due { grid-area: due; justify-self: start; }
+.cd-task:has(.cd-due[data-bucket='none']), .cd-task[data-done] { grid-template-areas: "check body"; }
+.cd-task:has(.cd-due[data-bucket='none']) > .cd-due, .cd-task[data-done] > .cd-due { display: none; }
+@container cd (min-width: 480px) {
+  .cd-task { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "check body due"; }
+  .cd-task > .cd-due { justify-self: end; }
+  .cd-task:has(.cd-due[data-bucket='none']) > .cd-due, .cd-task[data-done] > .cd-due { display: inline; }
+  .cd-task:has(.cd-due[data-bucket='none']), .cd-task[data-done] { grid-template-areas: "check body due"; }
+}
+.cd-task-body { cursor: pointer; }
+.cd-task-title { overflow-wrap: anywhere; }
+.cd-task[data-done] .cd-task-title { text-decoration: line-through; opacity: 0.55; }
+.cd-due {
+  flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; line-height: 16px;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-tertiary);
+}
+.cd-due[data-bucket='today'], .cd-due[data-bucket='soon'] { color: var(--text); font-weight: 700; }
+.cd-due[data-bucket='overdue'] {
+  color: var(--accent-text); background: var(--accent); font-weight: 700;
+  padding: 2px 8px; border-radius: var(--radius-pill);
+}
+
+.cd-more {
+  display: block; width: 100%; border: 0; background: transparent; cursor: pointer;
+  padding: 12px var(--space-md); text-align: center;
+  font-family: var(--font-text); font-size: 13px; font-weight: 700; color: var(--text-secondary);
+}
+
+.cd-session { min-height: 48px; }
+.cd-dur { font-family: var(--font-mono); font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+.cd-weeks { padding: var(--space-md); }
+.cd-weeks-head, .cd-weeks-axis { display: flex; justify-content: space-between; gap: var(--space-sm); }
+.cd-weeks-axis { margin-top: 6px; }
+.cd-weeks-bars { display: flex; align-items: stretch; gap: 6px; height: 56px; margin-top: var(--space-sm); }
+.cd-week {
+  flex: 1; display: flex; align-items: flex-end;
+  background: var(--surface-muted); border-radius: 4px; overflow: hidden;
+}
+.cd-week span { width: 100%; background: var(--text-tertiary); border-radius: 4px; transition: height var(--motion-medium) var(--ease-out); }
+.cd-week[data-current] span { background: var(--text); }
+
+/* Aulas: anel por aula, partes ao expandir. */
+.cd-lesson-btn { width: 100%; border: 0; background: none; text-align: left; color: var(--text); font: inherit; }
+.cd-lesson-pct { font-family: var(--font-mono); font-size: 9px; color: var(--text-secondary); }
+.cd-lesson-chev { transition: transform var(--motion-base) var(--ease-out); }
+.cd-lesson[data-open] .cd-lesson-chev { transform: rotate(180deg); }
+.cd-lesson-parts { margin: 0; padding: 0 var(--space-md) var(--space-md) calc(var(--space-md) + 32px + var(--space-sm)); }
+
+/* Arquivos: a seção inteira aceita o arrastar. */
+.cd-files { border-radius: var(--radius-lg); transition: outline-color var(--motion-base); outline: 2px dashed transparent; outline-offset: 8px; }
+.cd-files[data-over] { outline-color: var(--text-tertiary); }
+.cd-group-head { display: flex; justify-content: space-between; padding: 10px var(--space-md) 8px; background: var(--surface-muted); }
+.cd-file { min-height: 56px; gap: var(--space-sm); }
+.cd-file-body { cursor: pointer; }
+.cd-icon-btn {
+  width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%; border: 0; background: transparent; cursor: pointer;
+  display: grid; place-items: center; color: var(--text-secondary); text-decoration: none;
+}
+.cd-drop-hint { margin: 0; font-size: 12px; color: var(--text-tertiary); }
+@media (hover: none) { .cd-drop-hint { display: none; } }
+
+/* Portal: o painel traz margem própria, pensada para a pilha antiga. */
+.cd-portal > .card { margin-bottom: 0 !important; }
+
+.cd-archive { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-top: var(--space-md); border-top: 1px solid var(--border); }
+.cd-archive button {
+  border: 0; background: none; padding: 4px 0; cursor: pointer;
+  font-family: var(--font-text); font-size: 14px; font-weight: 600; color: var(--text-secondary);
+}
+
+@media (hover: hover) {
+  .cd-row-link:hover, .cd-more:hover, .cd-task-body:hover { background: var(--accent-subtle); }
+  .cd-task-body:hover { background: none; }
+  .cd-task:hover { background: var(--accent-subtle); }
+  .cd-add:hover { border-color: var(--border-strong); color: var(--text); }
+  .cd-empty-add:hover { border-color: var(--text-tertiary); color: var(--text); }
+  .cd-seg button:not([data-active]):hover, .cd-nav button:not([data-active]):hover { color: var(--text); }
+  .cd-archive button:hover { color: var(--text); text-decoration: underline; }
+  .cd-icon-btn:hover { background: var(--accent-subtle); color: var(--text); }
+  .cd-file-body:hover .t-body { text-decoration: underline; }
+}

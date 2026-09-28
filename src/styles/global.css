@@ -2,6 +2,7 @@
 @import './views.css'; /* telas de Notas (lista) e Grafo */
 @import './review.css'; /* tela de Revisão (repetição espaçada) e o player */
 @import './disciplines.css'; /* programas, disciplinas, arquivos e portal */
+@import './course.css'; /* detalhe de um curso (painel) */
 
 * { box-sizing: border-box; }
 

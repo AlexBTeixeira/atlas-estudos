@@ -171,6 +171,14 @@ O ponto de corte da navegação é 900px: abaixo disso são as abas de baixo (to
 
 Os overrides de tema (`:root[data-theme='dark'|'light']`) precisam trazer `color-scheme` junto com os tokens. Ele é o que pinta os controles NATIVOS — popup de `<select>`, barra de rolagem, seletor de data. Sem isso, sistema no claro + app no escuro dava menu branco com texto branco no seletor de cidade.
 
+### Detalhe de curso e de disciplina (`CourseDetail.jsx`, `DisciplineDetail.jsx` + `styles/course.css`)
+
+As duas telas usam as mesmas peças (`components/DetailBits.jsx`: `SectionHead`, `TaskRow`, `SectionNav`, `scrollToSection`…) e as classes `cd-*`. Na disciplina, o controle de situação do curso dá lugar à barra de frequência (mínimo de 75%) e o portal sobe para logo depois do cabeçalho no telefone.
+
+**`PortalPanel` tem de provar que algo está acontecendo.** A tarefa criada entra na tela antes do próximo poll; a ativa tem relógio, barra (indeterminada sem `pct`), sinal do heartbeat e log visível; a última encerrada continua à vista com resultado e log; há "Atividade recente"; e a falha ao ler a fila aparece (antes era silenciosa). Poll de 4 s rodando / 6 s na fila, parado sem tarefa ativa. `onActivity(job)` alimenta a `PortalActivityPill` do cabeçalho das duas telas.
+
+O de curso é um painel: cabeçalho com carga horária (anel), ritmo da semana, situação (controle segmentado) e "Iniciar sessão"; abaixo, as seções. Responde a **container query** (`container: cd`), não à janela — a tela vive ao lado da trilha lateral ou sob o header, e o ponto em que duas colunas cabem depende disso. Abaixo de 860px de container: uma coluna com faixa de atalhos fixa (`SectionNav`); acima: acervo (disciplinas, notas) à esquerda e ação (tarefas, metas, portal, histórico) à direita. No telefone `.cd-main`/`.cd-aside` viram `display: contents` e a ordem vem de `order` inline — tarefas sobem para o topo só quando há pendente. O `Overlay` ganhou `wide` para soltar a coluna de 760px; as outras telas não usam.
+
 ### Identidade visual Atlas v2 (sóbrio)
 
 Vale para os DOIS apps, sem exceção — o MyPlaces nativo já era um porte destes mesmos tokens (`constants/Colors.ts` era `tokens.css` em TypeScript), então a migração não reabriu nenhuma decisão visual; na web ele até ficou mais fiel, porque as fontes de verdade carregam (no nativo caíam em `System`).
