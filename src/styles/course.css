@@ -310,3 +310,11 @@
   .cd-icon-btn:hover { background: var(--accent-subtle); color: var(--text); }
   .cd-file-body:hover .t-body { text-decoration: underline; }
 }
+
+/* Aula que está tocando agora (registrar tempo). */
+.cd-lesson[data-live] { background: var(--accent-subtle); }
+.cd-lesson-live {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; color: var(--text); font-variant-numeric: tabular-nums;
+}
+.cd-lesson-live .pp-spinner { width: 11px; height: 11px; border-width: 1.5px; }

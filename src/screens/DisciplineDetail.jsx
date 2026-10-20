@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db.js'
 import { fileUrl } from '../api/client.js'
@@ -10,8 +10,8 @@ import {
 import {
   ATTENDANCE_MIN, DONE_RATIO, FILE_KINDS,
   periodLabel, profileOf, profileLabel, disciplineStatusLabel,
-  parseParts, partRatio, lessonStats, isVideoLesson, hoursLabel,
-  guessFileKind, sizeLabel
+  parseParts, partRatio, lessonStats, isVideoLesson, hoursLabel, clockLabel,
+  guessFileKind, sizeLabel, assistirEstimateSeconds, remainingToSee, assistirLive
 } from '../lib/disciplines.js'
 import { relativeFromNow } from '../lib/time.js'
 import { compareTasks } from '../lib/tasks.js'
@@ -62,6 +62,14 @@ export default function DisciplineDetail({ id, onClose }) {
   const [showDone, setShowDone] = useState(false)
   const [allLessons, setAllLessons] = useState(false)
   const [allNotes, setAllNotes] = useState(false)
+  // Relógio da aula que está tocando: só enquanto há "registrar tempo" rodando.
+  const [, setTick] = useState(0)
+  const assistindo = portalJob?.kind === 'assistir' && portalJob?.status === 'rodando'
+  useEffect(() => {
+    if (!assistindo) return
+    const t = setInterval(() => setTick((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [assistindo])
 
   if (!disc) return null
   const stats = lessonStats(lessons)
@@ -72,6 +80,11 @@ export default function DisciplineDetail({ id, onClose }) {
   const st = disc.status || 'pendente'
   const met = stats.ratio >= ATTENDANCE_MIN
   const pct = Math.round(stats.ratio * 100)
+  // Quanto falta para TODAS as aulas ficarem vistas (≥95%) — e quanto isso
+  // leva registrando a 2× (a velocidade padrão do painel), um vídeo por vez.
+  const toSee = remainingToSee(lessons)
+  const etaAll = assistirEstimateSeconds(lessons, { velocidade: 2 })
+  const live = portalJob?.status === 'rodando' ? assistirLive(portalJob) : null
 
   const sortedTasks = (tasks || []).slice().sort(compareTasks)
   const pending = sortedTasks.filter((t) => t.status !== 'done')
@@ -158,6 +171,7 @@ export default function DisciplineDetail({ id, onClose }) {
                   </div>
                   <MetaLabel micro>
                     {met ? 'Acima do mínimo de 75%' : `Faltam ${Math.max(0, Math.round((ATTENDANCE_MIN - stats.ratio) * 100))}% para o mínimo de 75%`}
+                    {toSee.lessonsLeft > 0 && etaAll > 0 ? ` · ~${hoursLabel(etaAll)} a 2× para ver tudo` : ''}
                   </MetaLabel>
                 </div>
               ) : (
@@ -193,8 +207,13 @@ export default function DisciplineDetail({ id, onClose }) {
             {videoLessons.length > 0 && (
               <section id="cd-aulas" className="cd-section" style={order('aulas')}>
                 <SectionHead title="Aulas" count={`${stats.done}/${stats.videos}`} />
+                <p className="cd-sub">
+                  {toSee.lessonsLeft === 0
+                    ? 'Todas as aulas vistas.'
+                    : `${toSee.lessonsLeft} ${toSee.lessonsLeft === 1 ? 'aula por ver' : 'aulas por ver'} · ${hoursLabel(toSee.videoLeft)} de vídeo · ~${hoursLabel(etaAll)} a 2× para marcar tudo como visto`}
+                </p>
                 <div className="card is-rows">
-                  {shownLessons.map((l) => <LessonRow key={l.id} lesson={l} />)}
+                  {shownLessons.map((l) => <LessonRow key={l.id} lesson={l} live={live && live.itemId === l.item_id ? live : null} />)}
                   {videoLessons.length > LESSONS_PREVIEW && (
                     <button type="button" className="cd-more" onClick={() => setAllLessons((v) => !v)}>
                       {allLessons ? 'Mostrar menos' : `Ver todas as ${videoLessons.length} aulas`}
@@ -295,7 +314,7 @@ export default function DisciplineDetail({ id, onClose }) {
 }
 
 /** Uma aula: anel do que o portal registrou e as partes expansíveis. */
-function LessonRow({ lesson }) {
+function LessonRow({ lesson, live = null }) {
   const [open, setOpen] = useState(false)
   const parts = parseParts(lesson)
   let dur = 0, reg = 0
@@ -303,14 +322,21 @@ function LessonRow({ lesson }) {
   const ratio = dur ? reg / dur : 0
   const seen = ratio >= DONE_RATIO
   return (
-    <div className="cd-lesson" data-open={open || undefined}>
+    <div className="cd-lesson" data-open={open || undefined} data-live={live ? '' : undefined}>
       <button type="button" className="cd-row cd-row-link cd-lesson-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <ProgressRing ratio={ratio} size={32} stroke={3}>
           {seen ? <CheckIcon size={12} /> : <span className="cd-lesson-pct">{Math.round(ratio * 100)}</span>}
         </ProgressRing>
         <span className="cd-row-body">
           <span className="t-bodyEmphasis cd-ellipsis" style={{ display: 'block' }}>{lesson.title}</span>
-          <MetaLabel>{hoursLabel(reg)} / {hoursLabel(dur)}{parts.length > 1 ? ` · ${parts.length} partes` : ''}</MetaLabel>
+          {live ? (
+            <span className="cd-lesson-live">
+              <span className="pp-spinner" aria-hidden="true" />
+              Tocando{live.parteN ? ` parte ${live.parteN}/${live.partesTotal}` : ''} · {clockLabel(live.pos)} / {clockLabel(live.dur)}
+            </span>
+          ) : (
+            <MetaLabel>{hoursLabel(reg)} / {hoursLabel(dur)}{parts.length > 1 ? ` · ${parts.length} partes` : ''}</MetaLabel>
+          )}
         </span>
         <svg className="cd-chevron cd-lesson-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
       </button>

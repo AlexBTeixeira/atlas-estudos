@@ -1,0 +1,12 @@
+-- 0007 — agendamento da fila do portal (tela "Agente").
+--
+-- `run_after`: a tarefa só pode ser pega por um agente a partir deste instante
+-- (ISO 8601 UTC). NULL = assim que houver vez. A ordem da fila passa a ser
+-- COALESCE(run_after, created_at): uma tarefa agendada entra no FIM da fila no
+-- horário marcado, atrás do que já estava esperando.
+--
+-- NÃO idempotente (ALTER TABLE ADD COLUMN não tem IF NOT EXISTS no SQLite):
+-- rodar de novo devolve "duplicate column name", o que só quer dizer que já foi
+-- aplicada. Puramente aditiva. Rode ANTES do deploy do Worker novo — o `claim`
+-- do agente passa a filtrar por esta coluna.
+ALTER TABLE portal_jobs ADD COLUMN run_after TEXT;

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client.js'
-import { JOB_STATUS_LABEL, isActiveJob, jobKindLabel, jobResumoLabel, assistirEstimateSeconds, hoursLabel, clockLabel } from '../lib/disciplines.js'
+import { JOB_STATUS_LABEL, isActiveJob, isScheduledJob, currentJob, whenLabel, jobKindLabel, jobResumoLabel, assistirEstimateSeconds, assistirLive, etaLabel, hoursLabel, clockLabel } from '../lib/disciplines.js'
+import { pullDisciplines } from '../db/discipline-repo.js'
 import { relativeFromNow } from '../lib/time.js'
+import { useApp } from '../state/store.jsx'
 import { PressableScale, MetaLabel } from './primitives.jsx'
 
 /**
@@ -15,7 +17,7 @@ import { PressableScale, MetaLabel } from './primitives.jsx'
  *
  * O `assistir` só aparece por disciplina (`allowAssistir`): "o curso inteiro"
  * de um clique seria uma sessão sem fim. O polling só roda enquanto a tela está
- * aberta E há tarefa ativa — não fica batendo no Worker à toa.
+ * aberta: rápido com tarefa ativa, a cada 30 s sem nenhuma.
  *
  * O painel tem de PROVAR que algo está acontecendo: o clique entra na tela na
  * hora (a tarefa criada é inserida antes do próximo poll), a tarefa ativa tem
@@ -24,9 +26,17 @@ import { PressableScale, MetaLabel } from './primitives.jsx'
  * falhava em silêncio — clicar em "Atualizar" e não ver nada era indistinguível
  * de não ter funcionado. `onActivity(job|null)` avisa a tela para ela poder
  * mostrar o estado no cabeçalho.
+ *
+ * As aulas no Dexie são descidas de novo (`pullDisciplines`) quando uma tarefa
+ * termina e, no "registrar tempo", a cada vídeo concluído (`progress.vistos`
+ * sobe — o agente já republicou a disciplina no Worker). Sem isso a porcentagem
+ * da aula só mudava no próximo sync geral.
  */
 const POLL_RUNNING_MS = 4000
 const POLL_QUEUED_MS = 6000
+// Sem tarefa ativa, ainda olha a fila de vez em quando: uma tarefa disparada
+// de OUTRO aparelho (ou do terminal) tem de aparecer aqui sem recarregar.
+const POLL_IDLE_MS = 30000
 const HISTORY = 5
 
 export default function PortalPanel({ disciplineId = null, profile, title, allowAssistir = false, lessons = [], notify, onActivity }) {
@@ -39,6 +49,8 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
   const [openLog, setOpenLog] = useState(null) // id da tarefa com log aberto no histórico
   const [, setTick] = useState(0)
   const timer = useRef(null)
+  const seen = useRef({ activeId: null, vistos: 0 })
+  const { setTab } = useApp()
 
   async function load() {
     try {
@@ -47,6 +59,7 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
       if (!disciplineId) d.jobs = (d.jobs || []).filter((j) => j.profile === profile && !j.discipline_id)
       setData(d)
       setLoadError('')
+      refreshLessonsIfNeeded(d.jobs || [])
     } catch (e) {
       setLoadError(e?.detail || e?.message || 'Não foi possível ler a fila do portal.')
     }
@@ -54,16 +67,34 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
 
   useEffect(() => { load(); return () => clearTimeout(timer.current) }, [disciplineId, profile])
 
+  // Tarefa acabou (a ativa sumiu da fila) ou mais um vídeo terminou: desce as aulas.
+  function refreshLessonsIfNeeded(list) {
+    const active = currentJob(list)
+    const prev = seen.current
+    const vistos = Number(active?.progress?.vistos) || 0
+    const finished = prev.activeId && prev.activeId !== active?.id
+    const newVideo = active && active.id === prev.activeId && vistos > prev.vistos
+    // Abriu a tela no meio de um "registrar tempo": o agente já republicou as
+    // aulas no começo e a cada vídeo — o Dexie pode estar atrás.
+    const joined = active && active.id !== prev.activeId && active.kind === 'assistir' && active.status === 'rodando'
+    seen.current = { activeId: active?.id || null, vistos: active ? vistos : 0 }
+    if (finished || newVideo || joined) pullDisciplines()
+  }
+
   const jobs = data?.jobs || []
-  const job = jobs.find(isActiveJob) || null
-  const last = job ? null : jobs[0] || null
-  const history = jobs.filter((j) => j !== job && j !== last).slice(0, HISTORY)
+  const job = currentJob(jobs)
+  // Agendadas para depois não são "a de agora": ficam numa linha própria e não
+  // escondem os botões (dá para atualizar já e manter o agendamento da noite).
+  const scheduled = jobs.filter((j) => isScheduledJob(j)).sort((a, b) => (a.run_after < b.run_after ? -1 : 1))
+  const done = jobs.filter((j) => !isActiveJob(j))
+  const last = job ? null : done[0] || null
+  const history = done.filter((j) => j !== last).slice(0, HISTORY)
   const onlineAgents = (data?.agents || []).filter((a) => a.online)
 
   // Reagenda o próximo poll conforme houver tarefa ativa (mais rápido rodando).
   useEffect(() => {
     clearTimeout(timer.current)
-    if (job) timer.current = setTimeout(load, job.status === 'rodando' ? POLL_RUNNING_MS : POLL_QUEUED_MS)
+    timer.current = setTimeout(load, !job ? POLL_IDLE_MS : job.status === 'rodando' ? POLL_RUNNING_MS : POLL_QUEUED_MS)
     return () => clearTimeout(timer.current)
   }, [data])
 
@@ -182,6 +213,19 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
         </>
       )}
 
+      {/* Agendadas: uma linha, o detalhe mora na tela Agente */}
+      {scheduled.length > 0 && (
+        <button type="button" className="pp-scheduled" onClick={() => setTab('agent')}>
+          <span className="live-dot" aria-hidden="true" />
+          <span>
+            {scheduled.length === 1
+              ? `${jobKindLabel(scheduled[0].kind)} agendada para ${whenLabel(scheduled[0].run_after)}`
+              : `${scheduled.length} tarefas agendadas · a próxima ${whenLabel(scheduled[0].run_after)}`}
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+      )}
+
       {/* Atividade recente */}
       {history.length > 0 && (
         <div className="pp-history">
@@ -193,14 +237,15 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
       )}
 
       <p className="pp-foot">
-        As tarefas rodam numa máquina sua com <code>python fia_cli.py agente</code>. O cookie do portal fica só nessa máquina.
+        As tarefas rodam numa máquina sua com <code>python fia_cli.py agente</code>. O cookie do portal fica só nessa máquina.{' '}
+        <button type="button" className="pp-link" onClick={() => setTab('agent')}>Fila completa e agenda ›</button>
       </p>
     </div>
   )
 }
 
 /** Tarefa na fila ou rodando: estado, relógio, barra e log ao vivo. */
-function LiveJob({ job, agentsOnline, onCancel }) {
+export function LiveJob({ job, agentsOnline, onCancel }) {
   const logRef = useRef(null)
   const p = job.progress || {}
   const pct = typeof p.pct === 'number' ? Math.max(0, Math.min(100, Math.round(p.pct))) : null
@@ -208,6 +253,7 @@ function LiveJob({ job, agentsOnline, onCancel }) {
   const since = running ? job.started_at : job.created_at
   const elapsed = since ? Math.max(0, (Date.now() - new Date(since).getTime()) / 1000) : 0
   const beat = job.heartbeat_at ? Math.max(0, Math.round((Date.now() - new Date(job.heartbeat_at).getTime()) / 1000)) : null
+  const live = running ? assistirLive(job) : null
 
   // O log cresce por baixo: mantém a rolagem no fim a cada atualização.
   useEffect(() => {
@@ -222,7 +268,7 @@ function LiveJob({ job, agentsOnline, onCancel }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="t-bodyEmphasis">
             {jobKindLabel(job.kind)} · {JOB_STATUS_LABEL[job.status] || job.status}
-            {pct != null && running ? ` · ${pct}%` : ''}
+            {pct != null && running && !live ? ` · ${pct}%` : ''}
           </div>
           <MetaLabel>
             {running ? `RODANDO HÁ ${clockLabel(elapsed)}` : `NA FILA HÁ ${clockLabel(elapsed)}`}
@@ -232,9 +278,11 @@ function LiveJob({ job, agentsOnline, onCancel }) {
         <PressableScale onClick={onCancel} className="chip" style={{ flexShrink: 0 }}>Cancelar</PressableScale>
       </div>
 
-      <div className="meter pp-meter" data-indeterminate={pct == null ? '' : undefined}>
-        <span style={{ width: pct == null ? undefined : `${pct}%` }} />
-      </div>
+      {live ? <AssistirNow live={live} /> : (
+        <div className="meter pp-meter" data-indeterminate={pct == null ? '' : undefined}>
+          <span style={{ width: pct == null ? undefined : `${pct}%` }} />
+        </div>
+      )}
 
       {!running && (
         <p className="pp-note">
@@ -243,9 +291,51 @@ function LiveJob({ job, agentsOnline, onCancel }) {
             : <>Nenhum agente ligado. A tarefa começa quando você rodar <code>python fia_cli.py agente</code>.</>}
         </p>
       )}
-      {running && p.disciplina && <p className="pp-note">Agora: {p.disciplina}</p>}
+      {running && !live && p.disciplina && <p className="pp-note">Agora: {p.disciplina}</p>}
 
       <pre ref={logRef} className="job-log pp-log">{job.log_tail || (running ? 'Aguardando a saída do agente…' : 'O log aparece aqui quando a tarefa começar.')}</pre>
+    </div>
+  )
+}
+
+/**
+ * "Registrar tempo" rodando: qual aula e parte estão tocando, onde o vídeo
+ * está, e quanto falta para a disciplina toda ficar vista (com a hora).
+ */
+function AssistirNow({ live }) {
+  const partPct = Math.round(live.partRatio * 100)
+  const allPct = live.ratio != null ? Math.round(live.ratio * 100) : null
+  return (
+    <div className="pp-now">
+      <div className="pp-now-where">
+        <MetaLabel micro>
+          {live.aulaN ? `Aula ${live.aulaN} de ${live.aulasTotal}` : 'Aula'}
+          {live.parteN ? ` · Parte ${live.parteN} de ${live.partesTotal}` : ''}
+        </MetaLabel>
+        <div className="pp-now-title">{live.aula}</div>
+        {live.parte && <div className="pp-now-part">{live.parte}</div>}
+      </div>
+
+      <div className="pp-now-bar">
+        <div className="meter pp-meter" data-running="">
+          <span style={{ width: `${partPct}%` }} />
+          <i style={{ left: '95%' }} />
+        </div>
+        <span className="pp-now-num">{clockLabel(live.pos)} / {clockLabel(live.dur)} · {partPct}%</span>
+      </div>
+
+      <div className="pp-eta">
+        <div>
+          <span className="pp-eta-big">{live.restante > 0 ? `~${hoursLabel(live.restante)}` : 'Terminando'}</span>
+          <span className="pp-eta-sub">
+            {live.restante > 0 ? `para ver tudo · termina por volta de ${etaLabel(live.fim)}` : 'último vídeo'}
+          </span>
+        </div>
+        {allPct != null && <span className="pp-now-num">{allPct}% · {live.velocidade}×</span>}
+      </div>
+      {allPct != null && (
+        <div className="meter pp-meter pp-meter-all"><span style={{ width: `${allPct}%` }} /></div>
+      )}
     </div>
   )
 }
@@ -272,7 +362,7 @@ function LastJob({ job, open, onToggle }) {
   )
 }
 
-function HistoryRow({ job, open, onToggle }) {
+export function HistoryRow({ job, open, onToggle, scope }) {
   const resumo = jobResumoLabel(job.progress?.resumo)
   const when = job.finished_at || job.updated_at || job.created_at
   const hasDetail = !!(job.log_tail || job.error)
@@ -281,7 +371,7 @@ function HistoryRow({ job, open, onToggle }) {
       <button type="button" className="pp-hrow-btn" onClick={hasDetail ? onToggle : undefined} disabled={!hasDetail} aria-expanded={hasDetail ? open : undefined}>
         <StatusMark status={job.status} />
         <span className="pp-hrow-kind">{jobKindLabel(job.kind)}</span>
-        <span className="pp-hrow-meta">{[JOB_STATUS_LABEL[job.status], resumo].filter(Boolean).join(' · ')}</span>
+        <span className="pp-hrow-meta">{[scope, JOB_STATUS_LABEL[job.status], resumo].filter(Boolean).join(' · ')}</span>
         <span className="pp-hrow-when">{when ? relativeFromNow(when) : ''}</span>
       </button>
       {open && (
@@ -294,7 +384,7 @@ function HistoryRow({ job, open, onToggle }) {
   )
 }
 
-function StatusMark({ status }) {
+export function StatusMark({ status }) {
   return (
     <span className="pp-mark" data-status={status} aria-hidden="true">
       {status === 'concluida' && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 12l5 5L20 6" /></svg>}
@@ -309,10 +399,14 @@ export function PortalActivityPill({ job, onClick }) {
   if (!job) return null
   const pct = typeof job.progress?.pct === 'number' ? Math.round(job.progress.pct) : null
   const running = job.status === 'rodando'
+  const live = running ? assistirLive(job) : null
+  const text = live
+    ? `Registrando · Aula ${live.aulaN || '?'}/${live.aulasTotal || '?'}${live.restante > 0 ? ` · falta ~${hoursLabel(live.restante)}` : ''}`
+    : `Portal · ${jobKindLabel(job.kind)} · ${running ? (pct != null ? `${pct}%` : 'rodando') : 'na fila'}`
   return (
     <button type="button" className="pp-pill" onClick={onClick}>
       {running ? <span className="pp-spinner" aria-hidden="true" /> : <span className="live-dot" aria-hidden="true" />}
-      <span>Portal · {jobKindLabel(job.kind)} · {running ? (pct != null ? `${pct}%` : 'rodando') : 'na fila'}</span>
+      <span>{text}</span>
       <span aria-hidden="true">›</span>
     </button>
   )

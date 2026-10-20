@@ -17,6 +17,7 @@ import Review from './screens/Review.jsx'
 import NoteDetail from './screens/NoteDetail.jsx'
 import DisciplineDetail from './screens/DisciplineDetail.jsx'
 import Settings from './screens/Settings.jsx'
+import AgentScreen from './screens/Agent.jsx'
 import GeneralSettings from './screens/GeneralSettings.jsx'
 
 /**
@@ -41,11 +42,13 @@ const SCREENS = {
   notes: Notes,
   graph: Graph,
   review: Review,
-  more: Settings
+  more: Settings,
+  agent: AgentScreen
 }
 
 // "Grafo" é uma visão irmã de "Notas": a navegação continua marcando Notas.
-const NAV_ALIAS = { graph: 'notes' }
+// "Agente" (fila do portal) é ferramenta, não destino diário: mora em "Mais".
+const NAV_ALIAS = { graph: 'notes', agent: 'more' }
 
 export default function App() {
   const { app, toasts, dismissToast, ready, settingsOpen, closeSettings } = useApp()
@@ -84,7 +87,7 @@ function EstudosApp() {
     <div className={`app-shell ${headerNav ? 'nav-header' : 'nav-side'}`}>
       {headerNav
         ? <TopBar active={navTab} onChange={setTab} switcher={<AppSwitcher variant="bar" />} />
-        : <SideRail active={navTab} onChange={setTab} switcher={<AppSwitcher />} footer="Atlas Estudos · local-first" />}
+        : <SideRail active={navTab} onChange={setTab} switcher={<AppSwitcher />} />}
 
       <main className="app-main">
         <AppSwitcherBar />

@@ -181,3 +181,83 @@
 @media (prefers-reduced-motion: reduce) {
   .pp-meter[data-indeterminate] > span { animation: none; left: 0; width: 100%; opacity: 0.4; }
 }
+
+/* "Registrar tempo" ao vivo: onde está tocando + quanto falta. */
+.pp-now { display: flex; flex-direction: column; gap: var(--space-sm); }
+.pp-now-where { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pp-now-title { font-weight: 700; font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
+.pp-now-part { font-size: 13px; line-height: 18px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.pp-now-bar { display: flex; flex-direction: column; gap: 4px; }
+.pp-now-bar .pp-meter { height: 6px; }
+.pp-now-bar .pp-meter > span { transition: width 1s linear; }
+.pp-now-num { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.pp-eta {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-sm);
+  padding-top: var(--space-sm); border-top: 1px solid var(--border);
+}
+.pp-eta > div { display: flex; flex-direction: column; min-width: 0; }
+.pp-eta-big { font-family: var(--font-display); font-weight: 800; font-size: 22px; line-height: 26px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.pp-eta-sub { font-size: 12px; line-height: 17px; color: var(--text-secondary); }
+.pp-meter-all { height: 4px; }
+.pp-meter-all > span { background: var(--text-secondary) !important; }
+
+/* ---------- Linha "agendadas" no PortalPanel ---------- */
+.pp-scheduled {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; cursor: pointer;
+  padding: 8px 10px; border-radius: var(--radius-md); border: 1px dashed var(--border-strong);
+  background: none; color: var(--text-secondary); font-family: var(--font-text); font-size: 13px;
+}
+.pp-scheduled > span:nth-child(2) { flex: 1; min-width: 0; }
+
+/* ---------- Tela Agente (screens/Agent.jsx) ----------
+   Duas colunas a partir de 1100px: o que a máquina faz (agora, fila,
+   agendadas) à esquerda; o que você faz (adicionar, máquinas, histórico) à
+   direita. Abaixo disso, uma coluna na mesma ordem. */
+.ag-back { display: inline-block; margin-bottom: var(--space-sm); }
+.ag-grid { display: grid; gap: 0 var(--space-xl); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1100px) { .ag-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+.ag-col > .section:first-child { margin-top: 0; }
+@media (max-width: 1099px) { .ag-col + .ag-col > .section:first-child { margin-top: var(--space-xl); } }
+.ag-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); margin-bottom: var(--space-xs); }
+.ag-empty { padding: var(--space-sm) 0; }
+.ag-empty code, .ag-idle code { font-family: var(--font-mono); font-size: 11px; }
+
+.ag-now { display: flex; flex-direction: column; gap: var(--space-sm); }
+.ag-now + .ag-now { margin-top: var(--space-sm); }
+.ag-scope { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap; }
+.ag-idle { display: flex; align-items: flex-start; gap: var(--space-sm); }
+.ag-idle .agent-dot { margin-top: 7px; }
+
+.ag-list { list-style: none; margin: 0; padding: 0; }
+.ag-row { padding: var(--space-sm) var(--space-md); display: flex; flex-direction: column; gap: var(--space-xs); }
+.ag-row + .ag-row { border-top: 1px solid var(--border); }
+.ag-row-main { display: flex; align-items: flex-start; gap: var(--space-sm); }
+.ag-pos {
+  width: 24px; height: 24px; flex-shrink: 0; border-radius: 50%; margin-top: 1px;
+  display: grid; place-items: center; background: var(--surface-muted); color: var(--text-secondary);
+  font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+}
+.ag-row:first-child .ag-pos:not([data-scheduled]) { background: var(--text); color: var(--bg); }
+.ag-opts { font-weight: 400; color: var(--text-secondary); }
+.ag-row-scope { font-size: 13px; line-height: 18px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.ag-row-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); padding-left: 32px; }
+.ag-row-actions .chip { padding: 5px 11px; font-size: 12px; }
+.ag-row-picker { padding-left: 32px; }
+
+.ag-picker { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-sm); border-radius: var(--radius-md); background: var(--surface-muted); }
+.ag-presets { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.ag-picker-row { display: flex; gap: var(--space-xs); align-items: stretch; }
+.ag-picker-row input { flex: 1; min-width: 0; background: var(--surface); }
+.ag-picker-row .btn { flex-shrink: 0; }
+
+.ag-add { display: flex; flex-direction: column; gap: var(--space-md); }
+.ag-seg { display: flex; width: 100%; }
+.ag-seg .seg-item { flex: 1; justify-content: center; font-size: 13px; padding: 7px 8px; }
+.ag-field { display: flex; flex-direction: column; gap: 6px; }
+.ag-checks { display: flex; flex-wrap: wrap; gap: var(--space-md); font-size: 14px; }
+.ag-checks label, .ag-checks span { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ag-assist { display: flex; flex-direction: column; gap: var(--space-xs); }
+
+.ag-agent { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); }
+.ag-agent + .ag-agent { border-top: 1px solid var(--border); }
+.ag-history { padding-top: var(--space-xs); padding-bottom: var(--space-xs); }

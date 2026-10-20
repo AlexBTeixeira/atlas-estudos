@@ -233,6 +233,9 @@ export const api = {
     jobs: (discipline_id) => req('/portal/jobs' + (discipline_id ? `?discipline_id=${encodeURIComponent(discipline_id)}` : '')),
     createJob: (job) => req('/portal/jobs', { method: 'POST', body: job }),
     cancelJob: (id) => req(`/portal/jobs/${id}/cancel`, { method: 'POST', body: {} }),
+    /** `run_after` ISO no futuro reagenda; vazio = "rodar agora" (fim da fila). */
+    rescheduleJob: (id, run_after) => req(`/portal/jobs/${id}`, { method: 'PATCH', body: { run_after: run_after || null } }),
+    overview: () => req('/portal/overview'),
     clearFinished: () => req('/portal/jobs', { method: 'DELETE' }),
     forgetAgent: (id) => req(`/portal/agents/${id}`, { method: 'DELETE' }),
     getConfig: () => req('/portal/config'),

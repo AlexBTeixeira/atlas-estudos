@@ -25,7 +25,7 @@ import { PROFILES } from '../lib/disciplines.js'
  * revisão, conquistas de estudo e o backup das tabelas do Estudos.
  */
 export default function Settings() {
-  const { notify, openSettings } = useApp()
+  const { notify, openSettings, setTab } = useApp()
   const [interval, setInterval] = useState(3000)
   const [aiProvider, setAiProvider] = useState('gemini')
   const [reviewGoal, setReviewGoalState] = useState(DEFAULT_GOAL_ITEMS)
@@ -190,6 +190,9 @@ export default function Settings() {
             Nenhum curso é criado automaticamente.
           </p>
           <PortalConfig notify={notify} />
+          <PressableScale onClick={() => setTab('agent')} className="btn btn-ghost btn-block" style={{ marginTop: 'var(--space-md)' }}>
+            Abrir o agente · fila e agenda
+          </PressableScale>
         </div>
         </section>
 

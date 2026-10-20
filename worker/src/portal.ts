@@ -7,8 +7,14 @@
  * só no próprio `.env`. Aqui ficam a fila de tarefas de LEITURA (app → agentes),
  * o registro das máquinas e a ingestão do progresso que os agentes leem.
  *
- * A fila tem um tipo de tarefa, `sync`: LER o portal (disciplinas, aulas, tempo
- * registrado) e espelhar aqui. Nenhuma tarefa daqui escreve no portal.
+ * Tipos de tarefa: `sync` (LER disciplinas, aulas e tempo registrado e espelhar
+ * aqui), `files` (baixar materiais/legendas para o R2) e `assistir` (registrar
+ * tempo reproduzindo os vídeos em ritmo real — o único que escreve no portal).
+ *
+ * AGENDAMENTO: `run_after` segura a tarefa até o horário; a ordem da fila é
+ * COALESCE(run_after, created_at), então a agendada entra no FIM da fila na
+ * hora marcada. Quem decide a hora é o servidor, no `claim` — o agente não
+ * precisa saber que existe agenda.
  *
  * VÁRIAS MÁQUINAS: cada agente se apresenta com um id próprio.
  *  1. `claimJob` é UM `UPDATE … WHERE id = (SELECT …) RETURNING *`. O D1
@@ -111,24 +117,101 @@ export async function createJob(env: DisciplinesEnv, j: any) {
   }
 
   const target = j?.target_agent_id ? String(j.target_agent_id) : null
+  const runAfter = parseRunAfter(j?.run_after)
+  const now = nowISO()
 
   // Deduplicação POR ESCOPO: uma tarefa do curso inteiro (sem disciplina) e uma
   // de uma disciplina são coisas diferentes e podem coexistir na fila. Só é
   // duplicata a tarefa de MESMO tipo, MESMO perfil e MESMO alvo (mesma
-  // disciplina, ou ambas o curso todo).
-  const dup: any = await env.DB.prepare(
-    `SELECT id FROM portal_jobs
-      WHERE status IN ${ACTIVE} AND kind = ? AND profile = ?
-        AND IFNULL(discipline_id,'') = IFNULL(?,'')`
-  ).bind(kind, profile, disciplineId).first()
-  if (dup) throw userError('Já existe uma tarefa igual (mesmo tipo e alvo) na fila ou em andamento.', 409)
+  // disciplina, ou ambas o curso todo) — e no MESMO momento: "atualizar agora"
+  // não é duplicata de "atualizar amanhã às 7h". Entre as agendadas, colide só
+  // o que cairia a menos de `SAME_SLOT_MS` uma da outra.
+  const same = `status IN ${ACTIVE} AND kind = ? AND profile = ? AND IFNULL(discipline_id,'') = IFNULL(?,'')`
+  const dup: any = runAfter
+    ? await env.DB.prepare(
+        `SELECT id FROM portal_jobs WHERE ${same} AND status='fila' AND run_after BETWEEN ? AND ?`
+      ).bind(kind, profile, disciplineId, isoAt(runAfter, -SAME_SLOT_MS), isoAt(runAfter, SAME_SLOT_MS)).first()
+    : await env.DB.prepare(
+        `SELECT id FROM portal_jobs WHERE ${same} AND (run_after IS NULL OR run_after <= ?)`
+      ).bind(kind, profile, disciplineId, now).first()
+  if (dup) {
+    throw userError(runAfter
+      ? 'Já existe uma tarefa igual agendada para perto desse horário.'
+      : 'Já existe uma tarefa igual (mesmo tipo e alvo) na fila ou em andamento.', 409)
+  }
 
-  const now = nowISO()
   await env.DB.prepare(
-    `INSERT INTO portal_jobs (id,profile,kind,discipline_id,options,target_agent_id,status,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,'fila',?,?)`
-  ).bind(id, profile, kind, disciplineId, JSON.stringify(options), target, now, now).run()
+    `INSERT INTO portal_jobs (id,profile,kind,discipline_id,options,target_agent_id,status,run_after,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,'fila',?,?,?)`
+  ).bind(id, profile, kind, disciplineId, JSON.stringify(options), target, runAfter, now, now).run()
   return hydrateJob(await env.DB.prepare('SELECT * FROM portal_jobs WHERE id = ?').bind(id).first())
+}
+
+/** Duas agendadas iguais a menos disto uma da outra são a mesma tarefa. */
+const SAME_SLOT_MS = 30 * 60 * 1000
+/** Agendar mais longe que isto é engano de data (o ano errado no seletor). */
+const MAX_AHEAD_MS = 90 * 24 * 60 * 60 * 1000
+
+const isoAt = (iso: string, deltaMs: number) => new Date(new Date(iso).getTime() + deltaMs).toISOString()
+
+/**
+ * Horário de agendamento vindo do app → ISO UTC normalizado, ou NULL ("assim
+ * que houver vez"). Normalizar importa: a fila compara `run_after` como TEXTO,
+ * e "2026-10-20T22:00-03:00" ficaria fora de ordem com os "…Z" do resto.
+ * Horário já passado (ou a menos de um minuto) é o mesmo que "agora".
+ */
+function parseRunAfter(raw: any): string | null {
+  if (raw == null || raw === '') return null
+  const t = new Date(String(raw)).getTime()
+  if (!Number.isFinite(t)) throw userError('Horário de agendamento inválido.', 422)
+  const now = Date.now()
+  if (t <= now + 60 * 1000) return null
+  if (t > now + MAX_AHEAD_MS) throw userError('Agende para no máximo 90 dias à frente.', 422)
+  return new Date(t).toISOString()
+}
+
+/**
+ * Muda o horário de uma tarefa que ainda está na fila.
+ *  - `run_after` no futuro → reagenda;
+ *  - `run_after` vazio → "rodar agora": vai para o FIM da fila de agora (o
+ *    instante vira o lugar dela na ordem), e não para a frente de quem já
+ *    estava esperando.
+ */
+export async function rescheduleJob(env: DisciplinesEnv, id: string, p: any) {
+  const now = nowISO()
+  const runAfter = parseRunAfter(p?.run_after) || now
+  const res = await env.DB.prepare(
+    `UPDATE portal_jobs SET run_after=?, updated_at=? WHERE id=? AND status='fila'`
+  ).bind(runAfter, now, id).run()
+  if (!res.meta?.changes) throw userError('Essa tarefa já começou ou já terminou.', 409)
+  return hydrateJob(await env.DB.prepare('SELECT * FROM portal_jobs WHERE id = ?').bind(id).first())
+}
+
+/**
+ * A fila inteira, para a tela "Agente": tudo o que está rodando/esperando (na
+ * ordem em que os agentes vão pegar), as últimas encerradas e as máquinas.
+ * Diferente de `listJobs`, não recorta por escopo — é a visão da casa.
+ */
+export async function queueOverview(env: DisciplinesEnv) {
+  const cols = `j.*, d.title AS discipline_title, d.number AS discipline_number`
+  const from = `FROM portal_jobs j LEFT JOIN disciplines d ON d.id = j.discipline_id`
+  const [active, recent, agents, config] = await Promise.all([
+    env.DB.prepare(
+      `SELECT ${cols} ${from} WHERE j.status IN ${ACTIVE}
+        ORDER BY CASE WHEN j.status='rodando' THEN 0 ELSE 1 END, COALESCE(j.run_after, j.created_at) LIMIT 200`
+    ).all<any>(),
+    env.DB.prepare(
+      `SELECT ${cols} ${from} WHERE j.status NOT IN ${ACTIVE}
+        ORDER BY COALESCE(j.finished_at, j.updated_at) DESC LIMIT 25`
+    ).all<any>(),
+    listAgents(env),
+    getPortalConfig(env)
+  ])
+  return {
+    active: (active.results || []).map(hydrateJob),
+    recent: (recent.results || []).map(hydrateJob),
+    agents, config, now: nowISO()
+  }
 }
 
 export async function listJobs(env: DisciplinesEnv, { disciplineId }: { disciplineId?: string | null } = {}) {
@@ -191,16 +274,17 @@ export async function claimJob(env: DisciplinesEnv, a: any) {
       WHERE id = (
         SELECT j.id FROM portal_jobs j
          WHERE j.status='fila'
+           AND (j.run_after IS NULL OR j.run_after <= ?)
            AND j.profile IN (${marks})
            AND (j.target_agent_id IS NULL OR j.target_agent_id = ?)
            AND NOT EXISTS (
                  SELECT 1 FROM portal_jobs r
                   WHERE r.status='rodando' AND r.profile=j.profile)
-         ORDER BY j.created_at
+         ORDER BY COALESCE(j.run_after, j.created_at)
          LIMIT 1)
         AND status='fila'
       RETURNING *`
-  ).bind(agent.id, now, now, now, ...agent.profiles, agent.id).first()
+  ).bind(agent.id, now, now, now, now, ...agent.profiles, agent.id).first()
 
   if (!job) return { job: null }
   await env.DB.prepare('UPDATE portal_agents SET current_job_id=? WHERE id=?').bind(job.id, agent.id).run()

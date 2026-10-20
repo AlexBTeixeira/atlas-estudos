@@ -1,0 +1,241 @@
+/* =========================================================================
+   Navegação do desktop: trilha lateral (SideRail) e header (TopBar).
+   No telefone nenhuma das duas aparece — é a TabBar (ver global.css).
+
+   Uso do degradê de marca aqui, de propósito: a marca do app na trilha, o
+   ladrilho do item ativo (com o realce que desliza) e o ponto de status.
+   ========================================================================= */
+
+:root { --contour: rgba(13, 13, 15, 0.07); }
+@media (prefers-color-scheme: dark) { :root { --contour: rgba(255, 255, 255, 0.055); } }
+:root[data-theme='light'] { --contour: rgba(13, 13, 15, 0.07); }
+:root[data-theme='dark'] { --contour: rgba(255, 255, 255, 0.055); }
+
+/* ---------- ponto de status (trilha e header) ---------- */
+.sync-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  background: var(--brand-gradient);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-fallback) 18%, transparent);
+}
+.sync-dot[data-state='pending'] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-fallback) 40%, transparent); }
+.sync-dot[data-state='offline'] { background: var(--text-tertiary); box-shadow: none; }
+.sync-dot[data-state='syncing'] { animation: sync-dot 900ms var(--ease-out) infinite; }
+@keyframes sync-dot { 50% { opacity: 0.3; transform: scale(0.7); } }
+
+/* =========================================================================
+   Trilha lateral — "cartografia", recolhível
+   ========================================================================= */
+.side-rail {
+  /* display vem do global.css (none no telefone, flex ≥900px) */
+  position: relative;
+  z-index: 20; /* o menu de troca de app sai para a direita quando recolhida */
+  flex-direction: column;
+  width: 248px; flex-shrink: 0;
+  height: 100%; min-height: 0;
+  background: var(--surface);
+  transition: width var(--motion-medium) var(--ease-out);
+}
+.side-rail[data-collapsed] { width: 76px; }
+
+/* Curvas de nível: textura, não ilustração — somem para baixo. */
+.rail-bg {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  color: var(--contour);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.6) 35%, transparent 75%);
+  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.6) 35%, transparent 75%);
+}
+.rail-bg svg { width: 100%; height: 100%; display: block; }
+
+/* O que só existe com a trilha aberta some com opacidade, e o espaço que ocupa
+   é cortado pelo pai — sem salto de layout durante a animação de largura. */
+.rail-fade, .rail-label { transition: opacity var(--motion-base) var(--ease-out); white-space: nowrap; }
+.side-rail[data-collapsed] .rail-fade,
+.side-rail[data-collapsed] .rail-label { opacity: 0; pointer-events: none; }
+
+.rail-head {
+  position: relative; flex-shrink: 0;
+  display: flex; align-items: center; gap: 10px;
+  padding: 24px 22px 16px;
+  overflow: hidden;
+}
+.rail-mark {
+  width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: var(--brand-gradient); color: #fff;
+  box-shadow: 0 6px 18px -6px var(--brand-glow);
+  cursor: pointer; user-select: none;
+}
+.rail-coord {
+  position: relative; flex-shrink: 0;
+  display: flex; justify-content: space-between;
+  margin: 0 22px 14px;
+  font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.12em;
+  color: var(--text-tertiary);
+  overflow: hidden;
+}
+.side-rail[data-collapsed] .rail-coord { margin-bottom: 0; height: 14px; }
+
+/* Troca de app recolhida: só o chevron, num ladrilho do tamanho dos da lista. */
+.side-rail .app-switcher { position: relative; flex-shrink: 0; transition: padding var(--motion-medium) var(--ease-out); }
+.side-rail[data-collapsed] .app-switcher-rail { padding: 0 22px 14px; }
+.side-rail[data-collapsed] .app-switcher-trigger { padding: 7px; gap: 0; justify-content: center; }
+.side-rail[data-collapsed] .app-switcher-name { display: none; }
+.side-rail[data-collapsed] .app-switcher-menu { left: calc(100% - 14px); right: auto; top: 0; min-width: 260px; }
+
+/* ---------- lista ---------- */
+.rail-nav {
+  position: relative; flex: 1; min-height: 0;
+  overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 4px 12px var(--space-sm);
+  transition: padding var(--motion-medium) var(--ease-out);
+}
+.side-rail[data-collapsed] .rail-nav { padding-left: 14px; padding-right: 14px; }
+
+/* Realce do ativo: um só elemento que desliza (posição medida no SideRail.jsx). */
+.rail-ind {
+  position: absolute; left: 12px; right: 12px; top: 0;
+  border-radius: 12px; pointer-events: none;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--brand-end) 16%, transparent), transparent 85%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-fallback) 22%, transparent);
+  transition: transform 380ms var(--ease-out), height 380ms var(--ease-out), left var(--motion-medium) var(--ease-out), right var(--motion-medium) var(--ease-out), opacity var(--motion-base);
+}
+.rail-ind::before {
+  content: ''; position: absolute; left: -2px; top: 9px; bottom: 9px; width: 3px; border-radius: 3px;
+  background: var(--brand-gradient);
+  box-shadow: 0 0 12px 2px var(--brand-glow);
+}
+/* Recolhida, o realce encolhe para abraçar só o ladrilho. */
+.side-rail[data-collapsed] .rail-ind { left: 14px; right: 14px; background: transparent; box-shadow: none; }
+
+.rail-item {
+  position: relative; z-index: 1; flex-shrink: 0;
+  display: flex; align-items: center; gap: 12px;
+  padding: 6px 8px; border: none; border-radius: 12px;
+  background: transparent; text-align: left; overflow: hidden;
+  font-family: var(--font-text); font-weight: 600; font-size: 14.5px;
+  color: var(--text-secondary);
+  transition: color var(--motion-base);
+}
+.rail-item[aria-current='page'] { color: var(--text); }
+@media (hover: hover) {
+  .rail-item:hover { color: var(--text); }
+  .rail-item:not([aria-current='page']):hover .rail-tile { border-color: var(--border-strong); }
+}
+
+.rail-tile {
+  width: 32px; height: 32px; flex-shrink: 0;
+  display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface);
+  transition: background var(--motion-base), border-color var(--motion-base), box-shadow var(--motion-base), color var(--motion-base);
+}
+.rail-tile svg { width: 18px; height: 18px; }
+.rail-item[aria-current='page'] .rail-tile {
+  border-color: transparent;
+  background: var(--brand-gradient); color: #fff;
+  box-shadow: 0 6px 16px -6px var(--brand-glow);
+}
+
+/* ---------- rodapé ---------- */
+.rail-foot {
+  position: relative; flex-shrink: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px 14px 14px;
+  border-top: 1px solid var(--border);
+}
+.side-rail[data-collapsed] .rail-foot { flex-direction: column; padding: 10px 0 14px; gap: 6px; }
+.side-rail[data-collapsed] .rail-scale { display: none; }
+
+.rail-sync {
+  display: flex; align-items: center; gap: 10px;
+  min-width: 0; flex: 1;
+  padding: 8px; border: none; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-secondary);
+  font-family: var(--font-text); font-size: 12.5px; font-weight: 600; text-align: left;
+  overflow: hidden;
+}
+.side-rail[data-collapsed] .rail-sync { flex: none; width: 32px; height: 32px; padding: 0; justify-content: center; }
+.side-rail[data-collapsed] .rail-sync .rail-label { display: none; }
+
+/* Escala de mapa: enfeite, e por isso some quando falta espaço. */
+.rail-scale { display: flex; align-items: flex-end; height: 8px; flex-shrink: 0; }
+.rail-scale i { width: 12px; height: 4px; border: 1px solid var(--text-tertiary); border-top: 0; }
+.rail-scale i:nth-child(odd) { background: var(--text-tertiary); }
+
+.rail-collapse {
+  width: 32px; height: 32px; flex-shrink: 0;
+  display: grid; place-items: center;
+  border: 1px solid transparent; border-radius: 9px;
+  background: transparent; color: var(--text-tertiary);
+  transition: color var(--motion-base), border-color var(--motion-base);
+}
+@media (hover: hover) {
+  .rail-sync:hover { background: var(--accent-subtle); color: var(--text); }
+  .rail-collapse:hover { color: var(--text); border-color: var(--border); }
+}
+
+/* =========================================================================
+   Header — dock central só de ícones; o ativo se alonga e mostra o nome
+   ========================================================================= */
+@media (min-width: 900px) {
+  .top-bar {
+    /* display: grid vem do global.css (que o liga só no desktop).
+       1fr auto 1fr: o dock fica no centro da janela enquanto houver espaço, e
+       os lados empurram em vez de sobrepor quando não houver. */
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center; gap: var(--space-md);
+    height: 76px; padding: 0 var(--gutter);
+    background: var(--bg);
+  }
+}
+.tb-left { display: flex; align-items: center; gap: var(--space-sm); min-width: 0; }
+.tb-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-xs); min-width: 0; }
+
+.tb-dock {
+  display: flex; align-items: center; gap: 4px;
+  padding: 6px; border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 14px 34px -18px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+.tb-item {
+  position: relative;
+  display: flex; align-items: center;
+  height: 42px; min-width: 42px; padding: 0 10px;
+  border: none; border-radius: 13px;
+  background: transparent; color: var(--text-secondary);
+  transition: background 300ms var(--ease-out), color var(--motion-base), padding 350ms var(--ease-out);
+}
+.tb-label {
+  max-width: 0; overflow: hidden; white-space: nowrap;
+  font-family: var(--font-text); font-weight: 700; font-size: 13.5px;
+  transition: max-width 400ms var(--ease-out), margin 400ms var(--ease-out);
+}
+.tb-item[aria-current='page'] { background: var(--text); color: var(--bg); padding: 0 16px 0 12px; }
+.tb-item[aria-current='page'] .tb-label { max-width: 110px; margin-left: 8px; }
+@media (hover: hover) {
+  .tb-item:not([aria-current='page']):hover { background: var(--accent-subtle); color: var(--text); }
+}
+
+.tb-status {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border: none; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-secondary);
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  white-space: nowrap;
+}
+.tb-icon {
+  width: 36px; height: 36px; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); color: var(--text-secondary);
+}
+.tb-icon svg { width: 18px; height: 18px; }
+@media (hover: hover) {
+  .tb-status:hover { background: var(--accent-subtle); color: var(--text); }
+  .tb-icon:hover { color: var(--text); border-color: var(--border-strong); }
+}
+/* Janela estreita (900–1100): o rótulo do status cede antes do dock. */
+@media (max-width: 1099px) {
+  .tb-status > span:last-child { display: none; }
+}

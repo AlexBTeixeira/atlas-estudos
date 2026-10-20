@@ -41,15 +41,20 @@ export function AppSwitcher({ variant = 'rail' }) {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-label={`${current.name} — trocar de app`}
+        title={variant === 'rail' ? 'Trocar de app' : undefined}
         className="app-switcher-trigger"
       >
-        <span className="app-switcher-mark"><CategoryGlyph shape={current.shape} size={15} /></span>
-        <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-          <span className="t-bodyEmphasis clamp-1" style={{ display: 'block' }}>{current.name}</span>
-          {variant === 'rail' && <MetaLabel micro>Trocar de app</MetaLabel>}
+        {/* Na trilha o glifo do app já está na marca, logo acima; aqui fica só o nome. */}
+        {variant === 'bar' && <span className="app-switcher-slash" aria-hidden="true">/</span>}
+        <span className="app-switcher-name">
+          <span className="clamp-1" style={{ display: 'block' }}>{current.name}</span>
+          {variant === 'rail' && <span className="app-switcher-sub">Trocar de app</span>}
         </span>
         <span className="app-switcher-caret" data-open={open ? '' : undefined}>
-          <NavIcon name="more" />
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M7 10l5 5 5-5" />
+          </svg>
         </span>
       </PressableScale>
 

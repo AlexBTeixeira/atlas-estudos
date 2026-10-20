@@ -352,6 +352,7 @@ CREATE TABLE IF NOT EXISTS portal_jobs (
   heartbeat_at     TEXT,
   started_at       TEXT,
   finished_at      TEXT,
+  run_after        TEXT,                                 -- 0007: agendada (NULL = assim que houver vez)
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL
 );

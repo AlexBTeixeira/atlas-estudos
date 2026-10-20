@@ -3,6 +3,7 @@
 @import './review.css'; /* tela de Revisão (repetição espaçada) e o player */
 @import './disciplines.css'; /* programas, disciplinas, arquivos e portal */
 @import './course.css'; /* detalhe de um curso (painel) */
+@import './nav.css'; /* trilha lateral e header do desktop */
 
 * { box-sizing: border-box; }
 
@@ -234,25 +235,17 @@ input, textarea, select { font-family: inherit; color: inherit; }
 /* Trilha lateral (só desktop) */
 .side-rail { display: none; }
 
-/* Navegação em header (só desktop, e quando ligada em Configurações). Substitui a SideRail. */
+/* Navegação em header (só desktop, e quando ligada em Configurações). Substitui a
+   SideRail. O layout dela mora em nav.css; aqui só o liga/desliga e o empilhamento. */
 .top-bar { display: none; }
-.top-bar-nav { display: flex; align-items: center; gap: 2px; margin-left: var(--space-lg); }
 @media (min-width: 900px) {
   .top-bar {
-    display: flex; align-items: center; flex-shrink: 0;
-    padding: 0 var(--space-xl); height: 56px;
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--surface) 92%, transparent);
-    backdrop-filter: blur(12px);
-
-    /* POSICIONADO E ACIMA DO CONTEÚDO — não é enfeite.
-       O `backdrop-filter` acima faz da barra um stacking context E o bloco de
-       contenção dos seus filhos absolutos. Sem `position`/`z-index` próprios,
-       ela era pintada como um bloco em fluxo e o `.app-main` (que é
-       `position: relative` e vem depois no DOM) cobria tudo que saísse dela:
-       o menu de troca de app ABRIA, com o tamanho certo, e recebia zero
-       cliques porque o conteúdo estava por cima. Era isto que impedia trocar
-       de sistema pela barra superior no desktop. */
+    display: grid; /* colunas em nav.css */
+    flex-shrink: 0;
+    /* POSICIONADO E ACIMA DO CONTEÚDO — não é enfeite. Sem `position`/`z-index`
+       próprios, o `.app-main` (que é `position: relative` e vem depois no DOM)
+       cobre tudo que sai da barra: o menu de troca de app ABRIA, com o tamanho
+       certo, e recebia zero cliques porque o conteúdo estava por cima. */
     position: relative;
     z-index: 30;
   }

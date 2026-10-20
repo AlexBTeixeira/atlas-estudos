@@ -1,80 +1,62 @@
-import { useEffect, useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { NAV_TABS, NavIcon } from './TabBar.jsx'
-import { PressableScale, Logo, MetaLabel } from './primitives.jsx'
+import { PressableScale, Logo } from './primitives.jsx'
 import { useApp } from '../state/store.jsx'
-import { db } from '../db/db.js'
+import { useSyncStatus } from './useSyncStatus.js'
 
 /**
  * Navegação em HEADER (desktop) — alternativa à SideRail. Quando ligada em
  * Configurações (store.headerNav), substitui a trilha lateral por uma faixa no
- * topo com a marca, os itens de navegação (horizontais) e o status de conexão.
- * Só aparece no desktop (CSS .top-bar). No telefone a navegação continua na TabBar.
+ * topo. Só aparece no desktop (CSS .top-bar). No telefone a navegação continua
+ * na TabBar.
+ *
+ * Três colunas: marca + troca de app | dock | status. O dock é só de ícones e o
+ * item ativo se ALONGA para mostrar o nome — a faixa fica curta (7 abas cabem
+ * a partir de 900px) e o rótulo que importa, o de onde se está, continua lido.
+ * Os outros têm `title` e `aria-label`.
  */
 export default function TopBar({ active, onChange, tabs = NAV_TABS, switcher }) {
-  const { syncNow, syncing } = useApp()
-  const pending = useLiveQuery(() => db.outbox.count(), [], 0)
-  const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true)
-  useEffect(() => {
-    const on = () => setOnline(true), off = () => setOnline(false)
-    window.addEventListener('online', on)
-    window.addEventListener('offline', off)
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
-  }, [])
+  const { openSettings } = useApp()
+  const sync = useSyncStatus()
 
   return (
     <header className="top-bar">
-      <Logo size={20} onSync={syncNow} syncing={syncing} />
-      {switcher}
+      <div className="tb-left">
+        <Logo size={24} onSync={sync.syncNow} syncing={sync.syncing} />
+        {switcher}
+      </div>
 
-      <nav className="top-bar-nav">
+      <nav className="tb-dock">
         {tabs.map((t) => {
           const isActive = active === t.key
           return (
             <PressableScale
               key={t.key}
+              className="tb-item"
               onClick={() => onChange(t.key)}
               aria-current={isActive ? 'page' : undefined}
-              style={{
-                position: 'relative',
-                display: 'inline-flex', alignItems: 'center', gap: 'var(--space-xs)',
-                padding: '8px 12px', borderRadius: 'var(--radius-md)',
-                background: isActive ? 'var(--accent-subtle)' : 'transparent',
-                border: 'none',
-                color: isActive ? 'var(--text)' : 'var(--text-secondary)',
-                transition: 'background var(--motion-base), color var(--motion-base)'
-              }}
+              aria-label={t.label}
+              title={isActive ? undefined : t.label}
+              // PressableScale escreve `transition` inline (só o transform do
+              // toque); sem repetir a lista aqui, o alongamento do ativo pularia.
+              style={{ transition: 'transform var(--motion-fast) var(--ease-out), background 300ms var(--ease-out), color var(--motion-base), padding 350ms var(--ease-out)' }}
             >
-              {/* Barra ativa horizontal em degradê (espelha a TabBar) */}
-              <span
-                style={{
-                  position: 'absolute', left: 10, right: 10, bottom: -1, height: 3, borderRadius: 999,
-                  background: isActive ? 'var(--brand-gradient)' : 'transparent',
-                  transition: 'background var(--motion-base)'
-                }}
-              />
               <NavIcon name={t.icon} />
-              <span className="t-bodyEmphasis">{t.label}</span>
+              <span className="tb-label">{t.label}</span>
             </PressableScale>
           )
         })}
       </nav>
 
-      <div style={{ flex: 1 }} />
-      {/* Status de conexão + fila. Clicável: sincroniza na hora (mesmo gesto do logo). */}
-      <PressableScale
-        onClick={syncNow}
-        title="Sincronizar agora"
-        style={{
-          display: 'inline-flex', alignItems: 'center', gap: 'var(--space-xs)',
-          background: 'transparent', border: 'none', padding: '6px 8px', borderRadius: 'var(--radius-md)'
-        }}
-      >
-        <span style={{ width: 8, height: 8, borderRadius: 999, background: online ? 'var(--brand-fallback)' : 'var(--text-tertiary)' }} />
-        <MetaLabel>
-          {syncing ? 'SINCRONIZANDO…' : !online ? 'OFFLINE' : pending > 0 ? `${pending} PENDENTES` : 'ONLINE'}
-        </MetaLabel>
-      </PressableScale>
+      <div className="tb-right">
+        {/* Status de conexão + fila. Clicável: sincroniza na hora (mesmo gesto do logo). */}
+        <PressableScale className="tb-status" onClick={sync.syncNow} title="Sincronizar agora">
+          <span className="sync-dot" data-state={sync.state} />
+          <span>{sync.state === 'ok' ? 'Online' : sync.label}</span>
+        </PressableScale>
+        <PressableScale className="tb-icon" onClick={openSettings} aria-label="Configurações" title="Configurações">
+          <NavIcon name="settings" />
+        </PressableScale>
+      </div>
     </header>
   )
 }

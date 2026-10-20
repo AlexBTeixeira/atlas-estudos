@@ -25,6 +25,10 @@ export function AppProvider({ children }) {
   const setOverlay = useCallback((v) => setOverlayStack(v ? [v] : []), [])
   const [theme, setTheme] = useState('auto')
   const [headerNav, setHeaderNavState] = useState(false) // desktop: navegação em header no topo (vs. trilha lateral)
+  // Trilha lateral recolhida (só ícones). Mora aqui, e não na SideRail, porque a
+  // trilha é remontada a cada troca de app: lida lá, ela piscaria aberta antes de
+  // o setting chegar do Dexie.
+  const [railCollapsed, setRailCollapsedState] = useState(false)
   const [toasts, setToasts] = useState([]) // fila unificada: conquistas + avisos efêmeros
   const [needsAuth, setNeedsAuth] = useState(false) // 401 do Worker (token ausente/ inválido)
   const [ready, setReady] = useState(false)
@@ -42,6 +46,7 @@ export function AppProvider({ children }) {
       setTheme(t)
       const nav = await getSetting('nav_layout', 'side')
       setHeaderNavState(nav === 'header')
+      setRailCollapsedState((await getSetting('rail_collapsed', 'no')) === 'yes')
       const lastApp = await getSetting('last_app', 'hub')
       setAppState(lastApp === 'lugares' || lastApp === 'estudos' ? lastApp : 'hub')
       setReady(true)
@@ -88,6 +93,11 @@ export function AppProvider({ children }) {
   const setHeaderNav = useCallback(async (on) => {
     setHeaderNavState(on)
     await setSetting('nav_layout', on ? 'header' : 'side')
+  }, [])
+
+  const setRailCollapsed = useCallback(async (on) => {
+    setRailCollapsedState(on)
+    await setSetting('rail_collapsed', on ? 'yes' : 'no')
   }, [])
 
   // Toasts (uma fila só): conquistas "acendem" (momento especial) e avisos efêmeros (ex.: "+N XP").
@@ -200,7 +210,7 @@ export function AppProvider({ children }) {
     app, setApp, goHub,
     settingsOpen, openSettings, closeSettings,
     tab, setTab, overlay, openCourse, openDiscipline, openNote, closeOverlay, goSession,
-    theme, changeTheme, headerNav, setHeaderNav,
+    theme, changeTheme, headerNav, setHeaderNav, railCollapsed, setRailCollapsed,
     toasts, celebrate, notify, dismissToast, needsAuth, ready, db,
     syncNow, syncing
   }

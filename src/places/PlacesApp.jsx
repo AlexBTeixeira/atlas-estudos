@@ -78,7 +78,7 @@ function PlacesShell() {
     <div className={`app-shell ${headerNav ? 'nav-header' : 'nav-side'}`}>
       {headerNav
         ? <TopBar active={tab} onChange={setTab} tabs={TABS} switcher={<AppSwitcher variant="bar" />} />
-        : <SideRail active={tab} onChange={setTab} tabs={TABS} switcher={<AppSwitcher />} footer="Lugares · local-first" />}
+        : <SideRail active={tab} onChange={setTab} tabs={TABS} switcher={<AppSwitcher />} />}
 
       <main className="app-main">
         <AppSwitcherBar />

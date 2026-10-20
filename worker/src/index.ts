@@ -131,6 +131,21 @@ function withCors(res: Response, cors: Record<string, string>): Response {
  *               deve servir para ler notas nem apagar nada.
  *  - null     — recusado.
  */
+/**
+ * O que o RUNNER_TOKEN alcança. Além da fila (`/api/portal/agent/*`), a tarefa
+ * "Buscar arquivos" precisa de DUAS rotas da interface: ler o que já existe
+ * (`GET /disciplines/bundle`, para não reenviar o mesmo PDF) e enviar o arquivo
+ * (`PUT /files/:id`, dedup por sha256 no servidor). Sem elas o token separado
+ * — o que se põe numa VM, longe do app — quebrava justo essa tarefa com 403.
+ * Nada aqui lê nota nem apaga coisa alguma.
+ */
+function runnerMayCall(method: string, path: string): boolean {
+  if (path.startsWith('/api/portal/agent/')) return true
+  if (method === 'GET' && path === '/api/disciplines/bundle') return true
+  if (method === 'PUT' && /^\/api\/files\/[\w-]+$/.test(path)) return true
+  return false
+}
+
 function authorized(req: Request, env: Env): 'app' | 'runner' | null {
   const auth = req.headers.get('Authorization') || ''
   const m = auth.match(/^Bearer\s+(.+)$/i)
@@ -205,8 +220,8 @@ export default {
     // Portão de acesso: se APP_ACCESS_TOKEN estiver configurado, exige token válido.
     const role = authorized(req, env)
     if (!role) return withCors(err('Não autorizado.', 401), cors)
-    if (role === 'runner' && !url.pathname.startsWith('/api/portal/agent/')) {
-      return withCors(err('O token do agente só acessa /api/portal/agent/*.', 403), cors)
+    if (role === 'runner' && !runnerMayCall(req.method, url.pathname)) {
+      return withCors(err('O token do agente só acessa as rotas do agente (fila, progresso e envio de arquivos).', 403), cors)
     }
 
     const res = await routeApi(req, env, url).catch((e: any) => {
@@ -551,8 +566,11 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
       }
       if (path === '/portal/jobs' && req.method === 'POST') return json(await portal.createJob(env, body))
       if (path === '/portal/jobs' && req.method === 'DELETE') return json(await portal.clearFinishedJobs(env))
+      if (path === '/portal/overview' && req.method === 'GET') return json(await portal.queueOverview(env))
       const jobCancel = path.match(/^\/portal\/jobs\/([\w-]+)\/cancel$/)
       if (jobCancel && req.method === 'POST') return json(await portal.cancelJob(env, jobCancel[1]))
+      const jobOne = path.match(/^\/portal\/jobs\/([\w-]+)$/)
+      if (jobOne && req.method === 'PATCH') return json(await portal.rescheduleJob(env, jobOne[1], body))
       const agentDel = path.match(/^\/portal\/agents\/([\w-]+)$/)
       if (agentDel && req.method === 'DELETE') return json(await portal.forgetAgent(env, agentDel[1]))
 
