@@ -279,6 +279,7 @@ function AgentRow({ agent, job, onForget }) {
         <div className="t-bodyEmphasis">{agent.name}</div>
         <MetaLabel micro>
           {(agent.profiles || []).map(profileLabel).join(' + ') || 'sem perfil'}
+          {String(agent.version || '').endsWith('+reserva') && ' · reserva'}
           {' · '}
           {agent.online ? (job ? `rodando ${jobKindLabel(job.kind).toLowerCase()}` : 'livre') : `visto ${relativeFromNow(agent.last_seen_at)}`}
         </MetaLabel>

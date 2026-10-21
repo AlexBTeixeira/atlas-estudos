@@ -40,6 +40,14 @@ const nowISO = () => new Date().toISOString()
 export const STALE_MS = 3 * 60 * 1000
 /** Agente sem contato há mais que isto aparece como offline. */
 export const ONLINE_MS = 75 * 1000
+/**
+ * Agente de RESERVA (`reserve: true`, `ATLAS_RESERVA=1` no `.env` do agente) só
+ * pega tarefa que já esperou isto na fila. O principal (a VM) consulta a cada
+ * ~8 s, então com ele no ar a reserva nunca chega a ver a tarefa; se ele cair,
+ * ou estiver preso num "registrar tempo" de horas (um agente roda uma tarefa
+ * por vez), a reserva assume sozinha — sem ninguém mudar nada na fila.
+ */
+export const RESERVE_GRACE_MS = 90 * 1000
 
 const KINDS = new Set(['sync', 'files', 'assistir'])
 const ACTIVE = "('fila','rodando')"
@@ -63,14 +71,18 @@ export async function agentHello(env: DisciplinesEnv, a: any) {
   if (!/^[\w-]{6,64}$/.test(id)) throw userError('agent_id inválido.', 422)
   const profiles = (Array.isArray(a?.profiles) ? a.profiles : []).filter(isProfile)
   const name = String(a?.name || id).slice(0, 80)
+  const reserve = !!a?.reserve
+  // A reserva viaja na coluna `version` ("1.1+reserva") para a tela Agente
+  // mostrar o papel de cada máquina sem migração nova.
+  const version = a?.version ? String(a.version).slice(0, 40) + (reserve ? '+reserva' : '') : (reserve ? '+reserva' : null)
   const now = nowISO()
   await env.DB.prepare(
     `INSERT INTO portal_agents (id,name,profiles,version,current_job_id,last_seen_at,created_at)
      VALUES (?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET name=excluded.name, profiles=excluded.profiles,
        version=excluded.version, current_job_id=excluded.current_job_id, last_seen_at=excluded.last_seen_at`
-  ).bind(id, name, JSON.stringify(profiles), a?.version || null, a?.current_job_id || null, now, now).run()
-  return { id, name, profiles }
+  ).bind(id, name, JSON.stringify(profiles), version, a?.current_job_id || null, now, now).run()
+  return { id, name, profiles, reserve }
 }
 
 export async function listAgents(env: DisciplinesEnv) {
@@ -266,6 +278,8 @@ export async function claimJob(env: DisciplinesEnv, a: any) {
   if (!agent.profiles.length) return { job: null }
 
   const now = nowISO()
+  // Reserva: só o que já esperou RESERVE_GRACE_MS desde que ficou elegível.
+  const readyBy = agent.reserve ? iso(RESERVE_GRACE_MS) : now
   const marks = agent.profiles.map(() => '?').join(',')
   const job: any = await env.DB.prepare(
     `UPDATE portal_jobs
@@ -275,6 +289,7 @@ export async function claimJob(env: DisciplinesEnv, a: any) {
         SELECT j.id FROM portal_jobs j
          WHERE j.status='fila'
            AND (j.run_after IS NULL OR j.run_after <= ?)
+           AND COALESCE(j.run_after, j.created_at) <= ?
            AND j.profile IN (${marks})
            AND (j.target_agent_id IS NULL OR j.target_agent_id = ?)
            AND NOT EXISTS (
@@ -284,7 +299,7 @@ export async function claimJob(env: DisciplinesEnv, a: any) {
          LIMIT 1)
         AND status='fila'
       RETURNING *`
-  ).bind(agent.id, now, now, now, now, ...agent.profiles, agent.id).first()
+  ).bind(agent.id, now, now, now, now, readyBy, ...agent.profiles, agent.id).first()
 
   if (!job) return { job: null }
   await env.DB.prepare('UPDATE portal_agents SET current_job_id=? WHERE id=?').bind(job.id, agent.id).run()
