@@ -571,6 +571,9 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
       if (jobCancel && req.method === 'POST') return json(await portal.cancelJob(env, jobCancel[1]))
       const jobOne = path.match(/^\/portal\/jobs\/([\w-]+)$/)
       if (jobOne && req.method === 'PATCH') return json(await portal.rescheduleJob(env, jobOne[1], body))
+      if (path === '/portal/plans' && req.method === 'POST') return json(await portal.createPlan(env, body))
+      const planOne = path.match(/^\/portal\/plans\/([\w-]+)$/)
+      if (planOne && req.method === 'DELETE') return json(await portal.cancelPlan(env, planOne[1]))
       const agentDel = path.match(/^\/portal\/agents\/([\w-]+)$/)
       if (agentDel && req.method === 'DELETE') return json(await portal.forgetAgent(env, agentDel[1]))
 

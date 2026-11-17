@@ -66,9 +66,24 @@ function hydrateJob(j: any) {
 
 // ---------------------------------------------------------------- agentes
 
+/**
+ * Lista de agentes autorizados (`PORTAL_AGENTS` no wrangler.toml). A pasta do
+ * agente fica no OneDrive: todo PC que a sincroniza e roda `fia_cli.py agente`
+ * aparece com o MESMO id e pega tarefas com o código e o cookie que tiver —
+ * foi assim que um PC esquecido fez tarefas da PUCRS falharem. Fora da lista,
+ * a máquina é recusada já no "hello" e nem aparece na tela.
+ */
+function agentAllowed(env: DisciplinesEnv, id: string) {
+  const list = String(env.PORTAL_AGENTS || '').split(',').map((s) => s.trim()).filter(Boolean)
+  return !list.length || list.includes(id)
+}
+
 export async function agentHello(env: DisciplinesEnv, a: any) {
   const id = String(a?.agent_id || '').trim()
   if (!/^[\w-]{6,64}$/.test(id)) throw userError('agent_id inválido.', 422)
+  if (!agentAllowed(env, id)) {
+    throw userError('Esta máquina não está autorizada a atender a fila do portal (PORTAL_AGENTS no Worker). Desligue o agente aqui.', 403)
+  }
   const profiles = (Array.isArray(a?.profiles) ? a.profiles : []).filter(isProfile)
   const name = String(a?.name || id).slice(0, 80)
   const reserve = !!a?.reserve
@@ -138,14 +153,19 @@ export async function createJob(env: DisciplinesEnv, j: any) {
   // disciplina, ou ambas o curso todo) — e no MESMO momento: "atualizar agora"
   // não é duplicata de "atualizar amanhã às 7h". Entre as agendadas, colide só
   // o que cairia a menos de `SAME_SLOT_MS` uma da outra.
-  const same = `status IN ${ACTIVE} AND kind = ? AND profile = ? AND IFNULL(discipline_id,'') = IFNULL(?,'')`
+  // A aula (`options.aula`, um item do portal) também é alvo: duas aulas da
+  // mesma disciplina no mesmo horário não são duplicata uma da outra.
+  const aula = options.aula != null && options.aula !== '' ? String(options.aula) : ''
+  if (aula) options.aula = aula
+  const same = `status IN ${ACTIVE} AND kind = ? AND profile = ? AND IFNULL(discipline_id,'') = IFNULL(?,'')
+    AND IFNULL(json_extract(options,'$.aula'),'') = ?`
   const dup: any = runAfter
     ? await env.DB.prepare(
         `SELECT id FROM portal_jobs WHERE ${same} AND status='fila' AND run_after BETWEEN ? AND ?`
-      ).bind(kind, profile, disciplineId, isoAt(runAfter, -SAME_SLOT_MS), isoAt(runAfter, SAME_SLOT_MS)).first()
+      ).bind(kind, profile, disciplineId, aula, isoAt(runAfter, -SAME_SLOT_MS), isoAt(runAfter, SAME_SLOT_MS)).first()
     : await env.DB.prepare(
         `SELECT id FROM portal_jobs WHERE ${same} AND (run_after IS NULL OR run_after <= ?)`
-      ).bind(kind, profile, disciplineId, now).first()
+      ).bind(kind, profile, disciplineId, aula, now).first()
   if (dup) {
     throw userError(runAfter
       ? 'Já existe uma tarefa igual agendada para perto desse horário.'
@@ -158,6 +178,94 @@ export async function createJob(env: DisciplinesEnv, j: any) {
   ).bind(id, profile, kind, disciplineId, JSON.stringify(options), target, runAfter, now, now).run()
   return hydrateJob(await env.DB.prepare('SELECT * FROM portal_jobs WHERE id = ?').bind(id).first())
 }
+
+/**
+ * PLANO ESPAÇADO do "registrar tempo": várias tarefas `assistir`, uma por aula,
+ * cada uma com seu horário — o app calcula os horários (prévia na tela, com
+ * sorteio) e manda tudo de uma vez. Registrar a disciplina inteira de uma
+ * sentada é o padrão que ninguém que assiste de verdade produz; espalhar as
+ * aulas por dias e horários diferentes é o que o ritmo de um aluno parece.
+ *
+ * Todas levam o mesmo `options.plan_id`, que é o que a tela Agente agrupa e o
+ * que `cancelPlan` tira da fila de uma vez. Aula que já tem tarefa ativa (na
+ * fila, agendada ou rodando) é PULADA, não erro: refazer um plano por cima de
+ * outro não pode duplicar registro.
+ */
+export async function createPlan(env: DisciplinesEnv, p: any) {
+  const items = Array.isArray(p?.items) ? p.items : []
+  if (!items.length) throw userError('O plano está vazio: nenhuma aula com tempo a registrar.', 422)
+  if (items.length > MAX_PLAN_ITEMS) throw userError(`No máximo ${MAX_PLAN_ITEMS} aulas por plano.`, 422)
+  const planId = String(p?.plan_id || crypto.randomUUID())
+  const base = { ...parseJson(p?.options, {}) }
+  const label = p?.label ? String(p.label).slice(0, 120) : null
+
+  // Valida tudo ANTES de gravar: um horário inválido no meio não pode deixar
+  // meio plano na fila.
+  const discs = new Map<string, any>()
+  for (const it of items) {
+    const id = String(it?.discipline_id || '')
+    if (!id) throw userError('Cada aula do plano precisa da disciplina.', 422)
+    if (!it?.aula) throw userError('Cada item do plano precisa da aula (item do portal).', 422)
+    if (!it?.run_after) throw userError('Cada aula do plano precisa de um horário.', 422)
+    // Fora de um plano, horário passado = "agora". Num plano, seria uma aula
+    // furando a agenda no instante em que se confirma — melhor recusar.
+    if (!parseRunAfter(it.run_after)) throw userError('Há aula do plano com horário já passado. Sorteie de novo.', 422)
+    if (!discs.has(id)) {
+      const d: any = await env.DB.prepare('SELECT id, portal_key, number FROM disciplines WHERE id = ?').bind(id).first()
+      if (!d) throw userError('Disciplina não encontrada no servidor.', 422)
+      const prof = String(d.portal_key || '').split(':')[0]
+      if (!isProfile(prof)) throw userError('Disciplina sem vínculo com o portal (FIA ou PUCRS).', 422)
+      discs.set(id, { profile: prof, number: d.number ?? Number(String(d.portal_key).split(':')[1]) })
+    }
+  }
+
+  const { results: activeRows } = await env.DB.prepare(
+    `SELECT json_extract(options,'$.aula') AS aula FROM portal_jobs
+      WHERE status IN ${ACTIVE} AND kind='assistir' AND json_extract(options,'$.aula') IS NOT NULL`
+  ).all<any>()
+  const busy = new Set((activeRows || []).map((r) => String(r.aula)))
+
+  const now = nowISO()
+  const stmts: D1PreparedStatement[] = []
+  const created: string[] = []
+  let skipped = 0
+  for (const it of items) {
+    const aula = String(it.aula)
+    if (busy.has(aula)) { skipped++; continue }
+    busy.add(aula)
+    const d = discs.get(String(it.discipline_id))
+    const options = {
+      ...base,
+      aula,
+      aula_titulo: it.aula_titulo ? String(it.aula_titulo).slice(0, 200) : undefined,
+      plan_id: planId,
+      plan_label: label || undefined,
+      discipline_number: Number.isFinite(Number(d.number)) ? Number(d.number) : undefined
+    }
+    const id = crypto.randomUUID()
+    created.push(id)
+    stmts.push(env.DB.prepare(
+      `INSERT INTO portal_jobs (id,profile,kind,discipline_id,options,target_agent_id,status,run_after,created_at,updated_at)
+       VALUES (?,?,'assistir',?,?,?,'fila',?,?,?)`
+    ).bind(id, d.profile, String(it.discipline_id), JSON.stringify(options), p?.target_agent_id ? String(p.target_agent_id) : null,
+      parseRunAfter(it.run_after), now, now))
+  }
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50))
+  return { plan_id: planId, created: created.length, skipped }
+}
+
+/** Tira da fila tudo o que ainda não começou de um plano. O que roda, continua. */
+export async function cancelPlan(env: DisciplinesEnv, planId: string) {
+  const now = nowISO()
+  const res = await env.DB.prepare(
+    `UPDATE portal_jobs SET status='cancelada', finished_at=?, updated_at=?
+      WHERE status='fila' AND json_extract(options,'$.plan_id') = ?`
+  ).bind(now, now, planId).run()
+  return { cancelled: res.meta?.changes || 0 }
+}
+
+/** Um plano é por semanas, não por ano: acima disto é engano. */
+const MAX_PLAN_ITEMS = 120
 
 /** Duas agendadas iguais a menos disto uma da outra são a mesma tarefa. */
 const SAME_SLOT_MS = 30 * 60 * 1000

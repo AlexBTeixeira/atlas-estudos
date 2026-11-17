@@ -235,6 +235,9 @@ export const api = {
     cancelJob: (id) => req(`/portal/jobs/${id}/cancel`, { method: 'POST', body: {} }),
     /** `run_after` ISO no futuro reagenda; vazio = "rodar agora" (fim da fila). */
     rescheduleJob: (id, run_after) => req(`/portal/jobs/${id}`, { method: 'PATCH', body: { run_after: run_after || null } }),
+    /** Plano espaçado do "registrar tempo": `{ items:[{discipline_id, aula, aula_titulo, run_after}], options, label }`. */
+    createPlan: (plan) => req('/portal/plans', { method: 'POST', body: plan }),
+    cancelPlan: (planId) => req(`/portal/plans/${planId}`, { method: 'DELETE' }),
     overview: () => req('/portal/overview'),
     clearFinished: () => req('/portal/jobs', { method: 'DELETE' }),
     forgetAgent: (id) => req(`/portal/agents/${id}`, { method: 'DELETE' }),

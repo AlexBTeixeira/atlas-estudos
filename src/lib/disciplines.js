@@ -366,6 +366,138 @@ export function whenLabel(iso, now = new Date()) {
   return `${wd} ${dm} ${hm}`
 }
 
+// ---------------------------------------------------------------- plano espaçado do "registrar tempo"
+
+/**
+ * Faixas do dia em que uma aula pode COMEÇAR (hora de Brasília). A aula pode
+ * terminar depois do fim da faixa — o que a faixa controla é o início.
+ */
+export const PLAN_WINDOWS = [
+  { key: 'noite', label: 'Noite', hint: '19h–23h', from: 19, to: 23 },
+  { key: 'manha', label: 'Manhã', hint: '7h–12h', from: 7, to: 12 },
+  { key: 'tarde', label: 'Tarde', hint: '13h–18h', from: 13, to: 18 },
+  { key: 'madrugada', label: 'Madrugada', hint: '0h–5h', from: 0, to: 5 }
+]
+
+/**
+ * Aulas com tempo a registrar, na ordem do portal (disciplina → posição), com
+ * a estimativa de tempo REAL de cada uma. `lessonsByDisc` é { [discId]: aulas }.
+ */
+export function pendingAulas(disciplines, lessonsByDisc, { velocidade = 2, doZero = false } = {}) {
+  const out = []
+  for (const d of [...(disciplines || [])].sort(compareDisciplines)) {
+    const lessons = [...(lessonsByDisc?.[d.id] || [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    for (const l of lessons) {
+      if (!l.item_id || !isVideoLesson(l)) continue
+      const est = assistirEstimateSeconds([l], { velocidade, doZero })
+      if (est <= 0) continue
+      out.push({ discipline: d, lesson: l, est })
+    }
+  }
+  return out
+}
+
+/** PRNG pequeno e determinístico: a mesma semente dá a mesma prévia. */
+function mulberry32(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const addDaysKey = (dayKey, n) => {
+  const [y, m, d] = String(dayKey).split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
+}
+const weekdayOfKey = (dayKey) => {
+  const [y, m, d] = String(dayKey).split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() // 0 = domingo
+}
+
+/** O servidor recusa agendamento mais longe que isto (`MAX_AHEAD_MS` do portal.ts). */
+export const PLAN_MAX_DAYS = 88
+
+/**
+ * Espalha as aulas em horários de "aluno de verdade":
+ *  - um dia de estudo a cada `everyDays` (pulando sáb/dom se `skipWeekends`);
+ *  - em cada dia, de 1 a `perDay` aulas — sorteado, para nenhuma semana ter a
+ *    mesma cara —, a primeira num minuto qualquer do começo da faixa;
+ *  - a seguinte só depois de a anterior acabar (estimativa) + um intervalo de
+ *    30–90 min, e só se ainda começar dentro da faixa;
+ *  - ~15% dos dias de estudo viram folga quando o ritmo é diário: estudar
+ *    TODOS os dias, sem falha, também não é o que alguém faz.
+ *
+ * Horário no passado (o primeiro dia sendo hoje) é pulado. Devolve
+ * `{ slots: [{ ...aula, at }], unplaced }` — `unplaced` são as que passariam do
+ * limite de agendamento do servidor.
+ */
+export function planAssistirSlots(aulas, {
+  startDay, window = PLAN_WINDOWS[0], perDay = 1, everyDays = 1, skipWeekends = false, seed = 1, now = Date.now()
+} = {}) {
+  const rnd = mulberry32(seed)
+  const from = window.from * 60
+  const to = window.to * 60
+  const span = Math.max(30, to - from)
+  const slots = []
+  const queue = [...(aulas || [])]
+  const firstDay = startDay || localDayKeySP(new Date(now))
+  const lastAllowed = now + PLAN_MAX_DAYS * 86400000
+  let day = firstDay
+  let guard = 0
+
+  while (queue.length && guard++ < 400) {
+    const wd = weekdayOfKey(day)
+    const weekend = wd === 0 || wd === 6
+    const folga = everyDays === 1 && day !== firstDay && rnd() < 0.15
+    if (!(skipWeekends && weekend) && !folga) {
+      const n = 1 + Math.floor(rnd() * Math.max(1, perDay))
+      // Começo no primeiro 60% da faixa: sobra espaço para a segunda aula.
+      let cursor = from + rnd() * span * 0.6
+      for (let k = 0; k < n && queue.length && cursor <= to; k++) {
+        const at = spDate(day, 0, Math.round(cursor))
+        if (at.getTime() > lastAllowed) break
+        if (at.getTime() > now + 5 * 60000) {
+          const aula = queue.shift()
+          slots.push({ ...aula, at: at.toISOString() })
+          cursor += aula.est / 60 + 30 + rnd() * 60
+        } else {
+          cursor += 20 + rnd() * 40 // hoje, mas já passou: tenta mais tarde na faixa
+          k--
+        }
+      }
+    }
+    if (spDate(day, 0, 0).getTime() > lastAllowed) break
+    day = addDaysKey(day, Math.max(1, everyDays))
+  }
+  return { slots, unplaced: queue.length }
+}
+
+/** Plano agrupado: { plan_id → { id, label, jobs, first, last } }, a partir das tarefas ativas. */
+export function groupPlans(jobs) {
+  const plans = new Map()
+  for (const j of jobs || []) {
+    const id = j.options?.plan_id
+    if (!id) continue
+    if (!plans.has(id)) plans.set(id, { id, label: j.options?.plan_label || '', jobs: [] })
+    plans.get(id).jobs.push(j)
+  }
+  for (const p of plans.values()) {
+    p.jobs.sort((a, b) => ((a.run_after || a.created_at) < (b.run_after || b.created_at) ? -1 : 1))
+    p.first = p.jobs[0]?.run_after || p.jobs[0]?.created_at
+    p.last = p.jobs[p.jobs.length - 1]?.run_after || p.jobs[p.jobs.length - 1]?.created_at
+  }
+  return [...plans.values()].sort((a, b) => (a.first < b.first ? -1 : 1))
+}
+
+/** "18/11" — dia curto de Brasília, para resumir um plano. */
+export function shortDayLabel(iso) {
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date(iso))
+}
+
 /** Escopo da tarefa em palavras: "PUCRS · 03 · Estatística" ou "FIA · curso inteiro". */
 export function jobScopeLabel(j) {
   const p = profileLabel(j?.profile)
@@ -373,7 +505,9 @@ export function jobScopeLabel(j) {
   const name = j.discipline_title
     ? disciplineName({ number: j.discipline_number, title: j.discipline_title })
     : j.options?.discipline_number != null ? `disciplina ${j.options.discipline_number}` : 'disciplina'
-  return `${p} · ${name}`
+  // Tarefa de UMA aula (plano espaçado): o nome da aula fecha o escopo.
+  const aula = j.options?.aula ? ` · ${j.options.aula_titulo || `aula ${j.options.aula}`}` : ''
+  return `${p} · ${name}${aula}`
 }
 
 /**

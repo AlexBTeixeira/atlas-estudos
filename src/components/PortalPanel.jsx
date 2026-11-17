@@ -5,6 +5,9 @@ import { pullDisciplines } from '../db/discipline-repo.js'
 import { relativeFromNow } from '../lib/time.js'
 import { useApp } from '../state/store.jsx'
 import { PressableScale, MetaLabel } from './primitives.jsx'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db/db.js'
+import AssistirPlanner from './AssistirPlanner.jsx'
 
 /**
  * Painel de tarefas do portal para um ESCOPO — uma disciplina (`disciplineId`)
@@ -46,6 +49,10 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
   const [assistOpen, setAssistOpen] = useState(false)
   const [velocidade, setVelocidade] = useState(2)
   const [doZero, setDoZero] = useState(false)
+  // 'agora' = uma tarefa que assiste tudo em sequência; 'espacar' = uma tarefa
+  // por aula, espalhadas em dias e horários (AssistirPlanner).
+  const [assistMode, setAssistMode] = useState('agora')
+  const discipline = useLiveQuery(() => (disciplineId ? db.disciplines.get(disciplineId) : null), [disciplineId], null)
   const [openLog, setOpenLog] = useState(null) // id da tarefa com log aberto no histórico
   const [, setTick] = useState(0)
   const timer = useRef(null)
@@ -190,6 +197,16 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
                   <input type="checkbox" checked={doZero} onChange={(e) => setDoZero(e.target.checked)} />
                   <span className="t-body">Reassistir do zero (ignora a posição já salva)</span>
                 </label>
+                <div className="seg ag-seg" role="radiogroup" aria-label="Como registrar" style={{ marginBottom: 'var(--space-sm)' }}>
+                  <button type="button" role="radio" aria-checked={assistMode === 'agora'} className="seg-item" data-on={assistMode === 'agora' || undefined} onClick={() => setAssistMode('agora')}>Tudo agora, em sequência</button>
+                  <button type="button" role="radio" aria-checked={assistMode === 'espacar'} className="seg-item" data-on={assistMode === 'espacar' || undefined} onClick={() => setAssistMode('espacar')}>Espaçar em vários dias</button>
+                </div>
+                {assistMode === 'espacar' ? (
+                  discipline
+                    ? <AssistirPlanner disciplines={[discipline]} velocidade={velocidade} doZero={doZero} notify={notify} activeJobs={jobs}
+                        onDone={() => { setAssistOpen(false); load() }} />
+                    : <p className="pp-note">Carregando a disciplina…</p>
+                ) : (<>
                 {/* Estimativa de tempo REAL: a reprodução é pausada em tempo real, um
                     vídeo por vez, então leva de verdade ~esse tanto. */}
                 <div className="pp-estimate">
@@ -204,6 +221,7 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
                   )}
                 </div>
                 <PressableScale onClick={startAssistir} className="btn btn-primary btn-block" disabled={busy}>Começar a registrar</PressableScale>
+                </>)}
               </div>
             )
           })()}

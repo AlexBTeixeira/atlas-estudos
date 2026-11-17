@@ -56,6 +56,10 @@ NOTION_VERSION = "2022-06-28"
 # Vazio/ausente em dev → reflete a origem. Recomendado definir em produção.
 # APP_ORIGIN = "https://exemplo.com"
 AI_RATE_LIMIT = "20"   # máx. de enriquecimentos por minuto por IP
+# Agentes do portal autorizados a pegar tarefas (ids separados por vírgula; vazio = qualquer um).
+# Só a VM Oracle: a pasta `pos` vive no OneDrive, então qualquer PC que a sincroniza
+# e roda `fia_cli.py agente` entra na fila com o mesmo id — e com código/cookie velhos.
+PORTAL_AGENTS = "agent-20bd183348f04b9f"
 
 # Pages + Worker no mesmo domínio: as rotas /api/* batem aqui.
 # (Em produção use Pages Functions ou rota custom; em dev, o Vite faz proxy p/ 8787.)

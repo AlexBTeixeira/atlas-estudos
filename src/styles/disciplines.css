@@ -261,3 +261,28 @@
 .ag-agent { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); }
 .ag-agent + .ag-agent { border-top: 1px solid var(--border); }
 .ag-history { padding-top: var(--space-xs); padding-bottom: var(--space-xs); }
+
+/* ---- Plano espaçado do "registrar tempo" (AssistirPlanner) ---- */
+.plan { display: flex; flex-direction: column; gap: var(--space-md); }
+.plan-row { display: flex; flex-wrap: wrap; gap: var(--space-md) var(--space-lg); }
+.plan-preview { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--border); }
+.plan-summary { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-xs); }
+.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-list li { display: grid; grid-template-columns: 9.5em 1fr auto; gap: var(--space-sm); align-items: baseline; padding: 5px 0; font-size: 13px; line-height: 18px; }
+.plan-list li + li { border-top: 1px solid var(--border); }
+.plan-when { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary); }
+.plan-what { min-width: 0; overflow-wrap: anywhere; }
+.plan-disc { color: var(--text-tertiary); font-family: var(--font-mono); font-size: 11.5px; }
+.plan-est { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-tertiary); }
+.plan-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+@media (max-width: 480px) {
+  .plan-list li { grid-template-columns: 1fr auto; }
+  .plan-when { grid-column: 1 / -1; }
+}
+
+/* Grupo de um plano na tela Agente */
+.ag-plan { padding: var(--space-sm) var(--space-md); display: flex; flex-direction: column; gap: var(--space-xs); }
+.ag-plan + .ag-plan, .ag-plan + .ag-row, .ag-row + .ag-plan { border-top: 1px solid var(--border); }
+.ag-plan-head { display: flex; align-items: flex-start; gap: var(--space-sm); }
+.ag-plan .ag-list { margin-top: var(--space-xs); border-radius: var(--radius-md); background: var(--surface-muted); }
+.ag-plan .ag-row-actions { padding-left: 32px; }

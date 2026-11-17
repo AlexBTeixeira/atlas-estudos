@@ -6,8 +6,9 @@ import { pullDisciplines } from '../db/discipline-repo.js'
 import {
   PROFILES, profileLabel, profileOf, disciplineName, compareDisciplines,
   isScheduledJob, jobKindLabel, jobScopeLabel, waitReason, whenLabel, schedulePresets,
-  fromLocalInput, toLocalInput, assistirEstimateSeconds, hoursLabel, clockLabel
+  fromLocalInput, toLocalInput, assistirEstimateSeconds, hoursLabel, clockLabel, groupPlans, shortDayLabel
 } from '../lib/disciplines.js'
+import AssistirPlanner from '../components/AssistirPlanner.jsx'
 import { relativeFromNow } from '../lib/time.js'
 import { useApp } from '../state/store.jsx'
 import { Screen, ScrollArea, ScreenHeader, MetaLabel, PressableScale, inputStyle } from '../components/primitives.jsx'
@@ -65,6 +66,10 @@ export default function AgentScreen() {
   const running = active.filter((j) => j.status === 'rodando')
   const queued = active.filter((j) => j.status === 'fila' && !isScheduledJob(j))
   const scheduled = active.filter((j) => isScheduledJob(j)).sort((a, b) => (a.run_after < b.run_after ? -1 : 1))
+  // Planos espaçados aparecem como UM bloco (resumo + cancelar tudo); as
+  // agendadas avulsas continuam uma por linha.
+  const plans = groupPlans(scheduled)
+  const looseScheduled = scheduled.filter((j) => !j.options?.plan_id)
   const recent = data?.recent || []
   const onlineAgents = agents.filter((a) => a.online)
 
@@ -87,6 +92,10 @@ export default function AgentScreen() {
     await load()
   }
   const cancel = (j) => act(() => api.portal.cancelJob(j.id), j.status === 'rodando' ? 'Pedido de parada enviado ao agente.' : 'Tarefa tirada da fila.')
+  const cancelPlan = (p) => {
+    if (!window.confirm(`Tirar da fila as ${p.jobs.length} aula(s) ainda não iniciadas deste plano?`)) return
+    act(() => api.portal.cancelPlan(p.id), 'Plano cancelado.')
+  }
   const runNow = (j) => act(() => api.portal.rescheduleJob(j.id, null), 'Foi para o fim da fila.')
   const reschedule = (j, iso) => act(() => api.portal.rescheduleJob(j.id, iso), `Agendada para ${whenLabel(iso)}.`)
   async function clearHistory() {
@@ -166,7 +175,12 @@ export default function AgentScreen() {
               <section className="section">
                 <div className="ag-head"><MetaLabel>Agendadas · {scheduled.length}</MetaLabel></div>
                 <ol className="card is-rows ag-list">
-                  {scheduled.map((j) => (
+                  {plans.map((p) => (
+                    <PlanGroup key={p.id} plan={p} editing={editing}
+                      onEdit={(j) => setEditing((e) => (e === j.id ? null : j.id))}
+                      onSchedule={reschedule} onRunNow={runNow} onCancel={cancel} onCancelPlan={() => cancelPlan(p)} />
+                  ))}
+                  {looseScheduled.map((j) => (
                     <QueueRow
                       key={j.id} job={j}
                       reason={`Entra no fim da fila ${whenLabel(j.run_after)}`}
@@ -186,7 +200,7 @@ export default function AgentScreen() {
             {/* ---- Adicionar ---- */}
             <section className="section">
               <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Adicionar</MetaLabel>
-              <AddJob config={data?.config || {}} onlineAgents={onlineAgents} notify={notify} onCreated={load} />
+              <AddJob config={data?.config || {}} onlineAgents={onlineAgents} activeJobs={active} notify={notify} onCreated={load} />
             </section>
 
             {/* ---- Máquinas ---- */}
@@ -225,6 +239,44 @@ export default function AgentScreen() {
         </div>
       </ScrollArea>
     </Screen>
+  )
+}
+
+/** Um plano espaçado: resumo de uma linha; aberto, mostra cada aula agendada. */
+function PlanGroup({ plan, editing, onEdit, onSchedule, onRunNow, onCancel, onCancelPlan }) {
+  const [open, setOpen] = useState(false)
+  const next = plan.jobs[0]
+  return (
+    <li className="ag-plan">
+      <div className="ag-plan-head">
+        <span className="ag-pos" data-scheduled="" aria-hidden="true"><ClockIcon /></span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="t-bodyEmphasis">Registrar tempo espaçado <span className="ag-opts">· {plan.jobs.length} aula{plan.jobs.length === 1 ? '' : 's'}</span></div>
+          <div className="ag-row-scope">{plan.label || jobScopeLabel(next)}</div>
+          <MetaLabel micro>
+            {shortDayLabel(plan.first)} → {shortDayLabel(plan.last)} · a próxima {whenLabel(next.run_after)}
+          </MetaLabel>
+        </div>
+      </div>
+      <div className="ag-row-actions">
+        <button type="button" className="chip" onClick={() => setOpen((o) => !o)} data-active={open || undefined}>{open ? 'Fechar' : 'Ver aulas'}</button>
+        <button type="button" className="chip" onClick={onCancelPlan}>Cancelar plano</button>
+      </div>
+      {open && (
+        <ol className="ag-list">
+          {plan.jobs.map((j) => (
+            <QueueRow key={j.id} job={j}
+              reason={`Entra no fim da fila ${whenLabel(j.run_after)}`}
+              editing={editing === j.id}
+              onEdit={() => onEdit(j)}
+              onSchedule={(iso) => onSchedule(j, iso)}
+              onRunNow={() => onRunNow(j)}
+              onCancel={() => onCancel(j)}
+            />
+          ))}
+        </ol>
+      )}
+    </li>
   )
 }
 
@@ -320,10 +372,10 @@ function SchedulePicker({ initial, confirmLabel, onConfirm, onChange }) {
  * Formulário "adicionar à fila": o quê (tipo), onde (curso inteiro ou uma
  * disciplina de um perfil) e quando (fim da fila agora, ou agendado).
  */
-function AddJob({ config, onlineAgents, notify, onCreated }) {
+function AddJob({ config, onlineAgents, activeJobs, notify, onCreated }) {
   const [kind, setKind] = useState('sync')
   const [target, setTarget] = useState('') // 'p:<perfil>' | 'd:<id>'
-  const [when, setWhen] = useState('now') // 'now' | 'later'
+  const [when, setWhen] = useState('now') // 'now' | 'later' | 'plan' (só no registrar tempo)
   const [runAfter, setRunAfter] = useState(null)
   const [velocidade, setVelocidade] = useState(2)
   const [doZero, setDoZero] = useState(false)
@@ -344,14 +396,18 @@ function AddJob({ config, onlineAgents, notify, onCreated }) {
   // no "registrar tempo", que não roda para o curso inteiro).
   useEffect(() => {
     const isCourse = target.startsWith('p:')
-    if (kind === 'assistir' && (isCourse || !target)) setTarget(disciplines[0] ? `d:${disciplines[0].id}` : '')
+    if (kind !== 'assistir' && when === 'plan') setWhen('now')
+    // O curso inteiro só vale no registrar tempo ESPAÇADO (uma tarefa por aula).
+    if (kind === 'assistir' && when !== 'plan' && (isCourse || !target)) setTarget(disciplines[0] ? `d:${disciplines[0].id}` : '')
     else if (!target) setTarget(linked[0] ? `p:${linked[0].value}` : disciplines[0] ? `d:${disciplines[0].id}` : '')
-  }, [kind, disciplines.length, linked.length])
+  }, [kind, when, disciplines.length, linked.length])
 
   const disc = discId ? disciplines.find((d) => d.id === discId) : null
   const profile = disc ? profileOf(disc) : target.startsWith('p:') ? target.slice(2) : null
   const serving = onlineAgents.some((a) => (a.profiles || []).includes(profile))
   const est = kind === 'assistir' ? assistirEstimateSeconds(lessons, { velocidade, doZero }) : 0
+  // Disciplinas do plano espaçado: a escolhida, ou todas as do perfil.
+  const planDiscs = disc ? [disc] : profile ? disciplines.filter((d) => profileOf(d) === profile) : []
   const canSubmit = !!profile && !busy && (when === 'now' || !!runAfter) && (kind !== 'files' || materiais || legendas)
 
   async function submit() {
@@ -406,8 +462,8 @@ function AddJob({ config, onlineAgents, notify, onCreated }) {
             return (
               <optgroup key={p.value} label={p.label}>
                 {config[p.value] && (
-                  <option value={`p:${p.value}`} disabled={kind === 'assistir'}>
-                    Curso inteiro{kind === 'assistir' ? ' (só por disciplina)' : ''}
+                  <option value={`p:${p.value}`} disabled={kind === 'assistir' && when !== 'plan'}>
+                    Curso inteiro{kind === 'assistir' && when !== 'plan' ? ' (só espaçado)' : ''}
                   </option>
                 )}
                 {discs.map((d) => <option key={d.id} value={`d:${d.id}`}>{disciplineName(d)}</option>)}
@@ -432,10 +488,12 @@ function AddJob({ config, onlineAgents, notify, onCreated }) {
             ))}
           </div>
           <label className="ag-checks"><span><input type="checkbox" checked={doZero} onChange={(e) => setDoZero(e.target.checked)} /> Reassistir do zero</span></label>
-          <MetaLabel micro>
-            {est > 0 ? `~${hoursLabel(est)} de máquina ocupada a ${velocidade}×`
-              : lessons.length ? 'Tudo já registrado nesta disciplina' : 'Atualize o progresso dela antes para estimar o tempo'}
-          </MetaLabel>
+          {when !== 'plan' && (
+            <MetaLabel micro>
+              {est > 0 ? `~${hoursLabel(est)} de máquina ocupada a ${velocidade}×`
+                : lessons.length ? 'Tudo já registrado nesta disciplina' : 'Atualize o progresso dela antes para estimar o tempo'}
+            </MetaLabel>
+          )}
         </div>
       )}
 
@@ -444,17 +502,27 @@ function AddJob({ config, onlineAgents, notify, onCreated }) {
         <div className="seg ag-seg" role="radiogroup" aria-label="Quando rodar">
           <button type="button" role="radio" aria-checked={when === 'now'} className="seg-item" data-on={when === 'now' || undefined} onClick={() => setWhen('now')}>No fim da fila</button>
           <button type="button" role="radio" aria-checked={when === 'later'} className="seg-item" data-on={when === 'later' || undefined} onClick={() => setWhen('later')}>Agendar</button>
+          {kind === 'assistir' && (
+            <button type="button" role="radio" aria-checked={when === 'plan'} className="seg-item" data-on={when === 'plan' || undefined} onClick={() => setWhen('plan')}>Espaçar</button>
+          )}
         </div>
         {when === 'later' && <SchedulePicker onChange={setRunAfter} />}
+        {when === 'plan' && <MetaLabel micro>Uma tarefa por aula, espalhadas em dias e horários diferentes</MetaLabel>}
       </div>
+
+      {when === 'plan' && kind === 'assistir' && (
+        planDiscs.length
+          ? <AssistirPlanner key={target} disciplines={planDiscs} velocidade={velocidade} doZero={doZero} notify={notify} onDone={onCreated} activeJobs={activeJobs} />
+          : <p className="pp-note">Escolha onde.</p>
+      )}
 
       {profile && !serving && (
         <p className="pp-note">Nenhuma máquina online atende {profileLabel(profile)} agora — a tarefa espera na fila.</p>
       )}
 
-      <PressableScale className="btn btn-primary btn-block" disabled={!canSubmit} onClick={submit}>
+      {when !== 'plan' && <PressableScale className="btn btn-primary btn-block" disabled={!canSubmit} onClick={submit}>
         {busy ? 'Enviando…' : when === 'later' ? (runAfter ? `Agendar para ${whenLabel(runAfter)}` : 'Agendar') : 'Pôr no fim da fila'}
-      </PressableScale>
+      </PressableScale>}
     </div>
   )
 }

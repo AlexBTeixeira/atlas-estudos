@@ -12,6 +12,8 @@ import { userError } from './places'
 export interface DisciplinesEnv {
   DB: D1Database
   FILES?: R2Bucket
+  /** Ids dos agentes autorizados a atender a fila (vírgula); vazio = todos. */
+  PORTAL_AGENTS?: string
 }
 
 const nowISO = () => new Date().toISOString()
