@@ -41,6 +41,13 @@ export default function AgentScreen() {
   const [loadError, setLoadError] = useState('')
   const [openLog, setOpenLog] = useState(null)
   const [editing, setEditing] = useState(null) // id da tarefa com o seletor de horário aberto
+  // Atalho "Registrar tempo espaçado": abre o formulário já no modo certo.
+  const [preset, setPreset] = useState(null) // { kind, when, n }
+  const addRef = useRef(null)
+  function planejar() {
+    setPreset({ kind: 'assistir', when: 'plan', n: Date.now() })
+    setTimeout(() => addRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+  }
   const [, setTick] = useState(0)
   const timer = useRef(null)
   const lastRunning = useRef('')
@@ -147,6 +154,17 @@ export default function AgentScreen() {
               )}
             </section>
 
+            {/* ---- Atalho: registrar tempo espaçado ---- */}
+            <section className="section">
+              <div className="card ag-plan-cta">
+                <div style={{ minWidth: 0 }}>
+                  <div className="t-bodyEmphasis">Registrar tempo espaçado</div>
+                  <p className="pp-note">Uma aula por vez, em dias e horários sorteados — com prévia antes de agendar.</p>
+                </div>
+                <PressableScale className="btn btn-primary" onClick={planejar}>Planejar</PressableScale>
+              </div>
+            </section>
+
             {/* ---- Fila ---- */}
             <section className="section">
               <div className="ag-head">
@@ -198,9 +216,9 @@ export default function AgentScreen() {
 
           <div className="ag-col">
             {/* ---- Adicionar ---- */}
-            <section className="section">
+            <section className="section" ref={addRef}>
               <MetaLabel style={{ display: 'block', marginBottom: 'var(--space-xs)' }}>Adicionar</MetaLabel>
-              <AddJob config={data?.config || {}} onlineAgents={onlineAgents} activeJobs={active} notify={notify} onCreated={load} />
+              <AddJob config={data?.config || {}} onlineAgents={onlineAgents} activeJobs={active} notify={notify} onCreated={load} preset={preset} />
             </section>
 
             {/* ---- Máquinas ---- */}
@@ -372,7 +390,7 @@ function SchedulePicker({ initial, confirmLabel, onConfirm, onChange }) {
  * Formulário "adicionar à fila": o quê (tipo), onde (curso inteiro ou uma
  * disciplina de um perfil) e quando (fim da fila agora, ou agendado).
  */
-function AddJob({ config, onlineAgents, activeJobs, notify, onCreated }) {
+function AddJob({ config, onlineAgents, activeJobs, notify, onCreated, preset }) {
   const [kind, setKind] = useState('sync')
   const [target, setTarget] = useState('') // 'p:<perfil>' | 'd:<id>'
   const [when, setWhen] = useState('now') // 'now' | 'later' | 'plan' (só no registrar tempo)
@@ -395,8 +413,20 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated }) {
   // Alvo padrão: o primeiro perfil ligado a um curso (ou a primeira disciplina,
   // no "registrar tempo", que não roda para o curso inteiro).
   useEffect(() => {
+    if (!preset) return
+    setKind(preset.kind)
+    setWhen(preset.when)
+  }, [preset?.n])
+
+  useEffect(() => {
     const isCourse = target.startsWith('p:')
     if (kind !== 'assistir' && when === 'plan') setWhen('now')
+    // "Datas" lê o cronograma do CURSO: não existe por disciplina.
+    if (kind === 'agenda' && !isCourse) {
+      const d = disciplines.find((x) => `d:${x.id}` === target)
+      const p = (d && profileOf(d)) || linked[0]?.value
+      if (p) setTarget(`p:${p}`)
+    }
     // O curso inteiro só vale no registrar tempo ESPAÇADO (uma tarefa por aula).
     if (kind === 'assistir' && when !== 'plan' && (isCourse || !target)) setTarget(disciplines[0] ? `d:${disciplines[0].id}` : '')
     else if (!target) setTarget(linked[0] ? `p:${linked[0].value}` : disciplines[0] ? `d:${disciplines[0].id}` : '')
@@ -447,7 +477,7 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated }) {
   return (
     <div className="card ag-add">
       <div className="seg ag-seg" role="radiogroup" aria-label="Tipo de tarefa">
-        {[['sync', 'Progresso'], ['files', 'Arquivos'], ['assistir', 'Registrar tempo']].map(([k, label]) => (
+        {[['sync', 'Progresso'], ['files', 'Arquivos'], ['agenda', 'Datas'], ['assistir', 'Registrar tempo']].map(([k, label]) => (
           <button key={k} type="button" role="radio" aria-checked={kind === k} className="seg-item" data-on={kind === k || undefined} onClick={() => setKind(k)}>{label}</button>
         ))}
       </div>
@@ -466,7 +496,7 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated }) {
                     Curso inteiro{kind === 'assistir' && when !== 'plan' ? ' (só espaçado)' : ''}
                   </option>
                 )}
-                {discs.map((d) => <option key={d.id} value={`d:${d.id}`}>{disciplineName(d)}</option>)}
+                {discs.map((d) => <option key={d.id} value={`d:${d.id}`} disabled={kind === 'agenda'}>{disciplineName(d)}</option>)}
               </optgroup>
             )
           })}

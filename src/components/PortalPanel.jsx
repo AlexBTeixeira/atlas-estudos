@@ -176,7 +176,7 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
             </PressableScale>
             {allowAssistir && (
               <PressableScale onClick={() => setAssistOpen((o) => !o)} className="pp-action" disabled={busy} data-active={assistOpen || undefined} aria-expanded={assistOpen}>
-                <strong>Registrar tempo</strong><span>Assiste em ritmo real</span>
+                <strong>Registrar tempo</strong><span>Agora ou espaçado em dias</span>
               </PressableScale>
             )}
           </div>

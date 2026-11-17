@@ -589,6 +589,7 @@ async function routeApi(req: Request, env: Env, url: URL): Promise<Response> {
           : await portal.finishJob(env, agentJob[1], body))
       }
       if (path === '/portal/agent/progress' && req.method === 'POST') return json(await portal.ingestProgress(env, body))
+      if (path === '/portal/agent/agenda' && req.method === 'POST') return json(await portal.ingestAgenda(env, body))
 
       // ---------------- Metas ----------------
       if (path === '/goals' && req.method === 'GET') {

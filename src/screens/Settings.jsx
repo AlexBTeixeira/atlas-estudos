@@ -191,7 +191,7 @@ export default function Settings() {
           </p>
           <PortalConfig notify={notify} />
           <PressableScale onClick={() => setTab('agent')} className="btn btn-ghost btn-block" style={{ marginTop: 'var(--space-md)' }}>
-            Abrir o agente · fila e agenda
+            Agente · fila, agendamentos e registro de tempo espaçado
           </PressableScale>
         </div>
         </section>

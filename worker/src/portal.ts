@@ -49,7 +49,7 @@ export const ONLINE_MS = 75 * 1000
  */
 export const RESERVE_GRACE_MS = 90 * 1000
 
-const KINDS = new Set(['sync', 'files', 'assistir'])
+const KINDS = new Set(['sync', 'files', 'assistir', 'agenda'])
 const ACTIVE = "('fila','rodando')"
 
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString()
@@ -466,24 +466,32 @@ export async function ingestProgress(env: DisciplinesEnv, payload: any) {
   await assertCourse(env, courseId)
 
   const now = nowISO()
-  const summary = { disciplines_created: 0, disciplines_matched: 0, lessons: 0 }
+  const summary: Record<string, number> = { disciplines_created: 0, disciplines_matched: 0, disciplines_renamed: 0, lessons: 0 }
   const stmts: D1PreparedStatement[] = []
 
   for (const d of Array.isArray(payload?.disciplines) ? payload.disciplines : []) {
     const number = Number(d?.number)
     if (!Number.isFinite(number)) continue
     const key = `${profile}:${number}`
-    let disc: any = await env.DB.prepare('SELECT id FROM disciplines WHERE portal_key = ?').bind(key).first()
+    const title = String(d.title || `Disciplina ${number}`).replace(/\s+/g, ' ').trim().slice(0, 300)
+    let disc: any = await env.DB.prepare('SELECT id, title FROM disciplines WHERE portal_key = ?').bind(key).first()
     if (!disc) {
       const newId = crypto.randomUUID()
       await env.DB.prepare(
         `INSERT INTO disciplines (id,course_id,number,title,status,portal_key,created_at,updated_at)
          VALUES (?,?,?,?,'pendente',?,?,?)`
-      ).bind(newId, courseId, number, String(d.title || `Disciplina ${number}`).slice(0, 300), key, now, now).run()
+      ).bind(newId, courseId, number, title, key, now, now).run()
       disc = { id: newId }
       summary.disciplines_created++
     } else {
       summary.disciplines_matched++
+      // O portal RENUMERA e renomeia disciplinas (a PUCRS 12 de setembro virou a
+      // 19; a 12 de hoje é outra). O número casa a linha; o nome segue o portal,
+      // senão o app mostra o nome antigo sobre as aulas novas.
+      if (d.title && disc.title !== title) {
+        await env.DB.prepare('UPDATE disciplines SET title=?, updated_at=? WHERE id=?').bind(title, now, disc.id).run()
+        summary.disciplines_renamed = (summary.disciplines_renamed || 0) + 1
+      }
     }
 
     const items = Array.isArray(d?.items) ? d.items : []
@@ -519,4 +527,91 @@ export async function ingestProgress(env: DisciplinesEnv, payload: any) {
 
   for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50))
   return summary
+}
+
+// ---------------------------------------------------------------- datas de avaliações (Agenda)
+
+const normTitle = (s: string) =>
+  String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').trim()
+
+/** Recuperação com prazo além disto é "porta aberta" (o portal põe 2028–2031), não compromisso. */
+const RECUPERACAO_HORIZON_DAYS = 365
+
+/** 'DD/MM/AAAA' ou 'AAAA-MM-DD' → 'AAAA-MM-DD' (ou null). */
+function dayKey(raw: any): string | null {
+  const s = String(raw || '').trim()
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null
+}
+
+/** Hoje em São Paulo (UTC-3 fixo, como em time.js). */
+const spToday = (deltaDays = 0) => new Date(Date.now() - 3 * 3600_000 + deltaDays * 86400_000).toISOString().slice(0, 10)
+
+/**
+ * Prazos de avaliação lidos do portal (modal "Ver avaliações" do cronograma)
+ * → tarefas da Agenda. Quem lê o portal é o agente; quem decide o que vira
+ * tarefa é o Worker, para mudar a regra sem reinstalar o agente na VM.
+ *
+ * - id determinístico `portal-<perfil>-<disciplina>-<tipo>`: reimportar ATUALIZA
+ *   (prazo mudou no portal) em vez de duplicar;
+ * - o UPDATE só mexe em título, prazo, tipo e vínculo — NUNCA em `status`: o que
+ *   a pessoa marcou como feito continua feito — e só quando algo mudou, para não
+ *   empurrar `updated_at` à toa e atropelar edição local pendente no outbox;
+ * - prazo já passado é ignorado (o histórico não é agenda); recuperação com
+ *   prazo além de um ano também (o portal usa 2028–2031 como "sem prazo");
+ * - a disciplina é casada pelo nome normalizado dentro do curso do perfil.
+ */
+export async function ingestAgenda(env: DisciplinesEnv, payload: any) {
+  const profile = payload?.profile
+  if (!isProfile(profile)) throw userError('Perfil inválido.', 422)
+  const cfg = await getPortalConfig(env)
+  const courseId = cfg[profile]
+  if (!courseId) throw userError(`O perfil "${profile}" não está ligado a nenhum curso (Configurações → Portal).`, 422)
+  await assertCourse(env, courseId)
+
+  const { results: discs } = await env.DB.prepare('SELECT id, title FROM disciplines WHERE course_id = ?').bind(courseId).all<any>()
+  const byName = new Map((discs || []).map((d: any) => [normTitle(d.title), d.id]))
+  const today = spToday()
+  const horizon = spToday(RECUPERACAO_HORIZON_DAYS)
+  const now = nowISO()
+  const out = { criadas: 0, atualizadas: 0, iguais: 0, passadas: 0, distantes: 0, sem_disciplina: 0 }
+
+  for (const a of Array.isArray(payload?.avaliacoes) ? payload.avaliacoes : []) {
+    const disciplina = String(a?.disciplina || '').replace(/\s+/g, ' ').trim()
+    const tipo = String(a?.tipo || 'Avaliação').replace(/\s+/g, ' ').trim()
+    const due = dayKey(a?.prazo)
+    if (!disciplina || !due) continue
+    const recuperacao = /recupera/i.test(tipo)
+    if (due < today) { out.passadas++; continue }
+    if (recuperacao && due > horizon) { out.distantes++; continue }
+
+    const trabalho = /tpf|trabalho|dep[oó]sito|assignment|projeto/i.test(tipo + ' ' + disciplina)
+    const kind = trabalho ? 'trabalho' : 'prova'
+    const priority = recuperacao ? 'baixa' : trabalho ? 'media' : 'alta'
+    const discId = byName.get(normTitle(disciplina)) || null
+    if (!discId) out.sem_disciplina++
+    const id = `portal-${profile}-${normTitle(disciplina).replace(/ /g, '-').slice(0, 60)}-${normTitle(tipo).replace(/ /g, '-').slice(0, 30)}`
+    const title = `${tipo} — ${disciplina}`.slice(0, 200)
+    const notes = `Prazo final no portal (${profile.toUpperCase()}). Atualizado automaticamente por "Datas" do agente.`
+
+    const prev: any = await env.DB.prepare('SELECT title, due_date, kind, discipline_id FROM tasks WHERE id = ?').bind(id).first()
+    if (!prev) {
+      await env.DB.prepare(
+        `INSERT INTO tasks (id,course_id,discipline_id,title,notes,kind,due_date,priority,status,completed_at,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,'pending',NULL,?,?)`
+      ).bind(id, courseId, discId, title, notes, kind, due, priority, now, now).run()
+      out.criadas++
+    } else if (prev.title !== title || prev.due_date !== due || prev.kind !== kind || (discId && prev.discipline_id !== discId)) {
+      await env.DB.prepare(
+        `UPDATE tasks SET title=?, due_date=?, kind=?, discipline_id=COALESCE(?, discipline_id), updated_at=? WHERE id=?`
+      ).bind(title, due, kind, discId, now, id).run()
+      out.atualizadas++
+    } else {
+      out.iguais++
+    }
+  }
+  return out
 }

@@ -286,3 +286,5 @@
 .ag-plan-head { display: flex; align-items: flex-start; gap: var(--space-sm); }
 .ag-plan .ag-list { margin-top: var(--space-xs); border-radius: var(--radius-md); background: var(--surface-muted); }
 .ag-plan .ag-row-actions { padding-left: 32px; }
+.ag-plan-cta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; }
+.ag-plan-cta .pp-note { margin: 2px 0 0; }
