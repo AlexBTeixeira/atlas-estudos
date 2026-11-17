@@ -400,6 +400,7 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated, preset })
   const [materiais, setMateriais] = useState(true)
   const [legendas, setLegendas] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [planProfile, setPlanProfile] = useState('ambas') // no "Espaçar": 'fia' | 'pucrs' | 'ambas'
 
   const disciplines = useLiveQuery(
     () => db.disciplines.toArray().then((l) => l.filter((d) => profileOf(d)).sort(compareDisciplines)), [], []
@@ -436,8 +437,10 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated, preset })
   const profile = disc ? profileOf(disc) : target.startsWith('p:') ? target.slice(2) : null
   const serving = onlineAgents.some((a) => (a.profiles || []).includes(profile))
   const est = kind === 'assistir' ? assistirEstimateSeconds(lessons, { velocidade, doZero }) : 0
-  // Disciplinas do plano espaçado: a escolhida, ou todas as do perfil.
-  const planDiscs = disc ? [disc] : profile ? disciplines.filter((d) => profileOf(d) === profile) : []
+  // Disciplinas candidatas do plano espaçado: as da faculdade escolhida (ou das
+  // duas). O planejador mostra só as que têm tempo a registrar e a pessoa marca.
+  const planDiscs = disciplines.filter((d) => (planProfile === 'ambas' ? !!config[profileOf(d)] : profileOf(d) === planProfile))
+  const isPlan = kind === 'assistir' && when === 'plan'
   const canSubmit = !!profile && !busy && (when === 'now' || !!runAfter) && (kind !== 'files' || materiais || legendas)
 
   async function submit() {
@@ -482,7 +485,7 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated, preset })
         ))}
       </div>
 
-      <label className="ag-field">
+      {!isPlan && <label className="ag-field">
         <MetaLabel micro>Onde</MetaLabel>
         <select value={target} onChange={(e) => setTarget(e.target.value)} style={inputStyle}>
           {!target && <option value="">Escolha…</option>}
@@ -501,7 +504,7 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated, preset })
             )
           })}
         </select>
-      </label>
+      </label>}
 
       {kind === 'files' && (
         <div className="ag-checks">
@@ -540,13 +543,25 @@ function AddJob({ config, onlineAgents, activeJobs, notify, onCreated, preset })
         {when === 'plan' && <MetaLabel micro>Uma tarefa por aula, espalhadas em dias e horários diferentes</MetaLabel>}
       </div>
 
-      {when === 'plan' && kind === 'assistir' && (
-        planDiscs.length
-          ? <AssistirPlanner key={target} disciplines={planDiscs} velocidade={velocidade} doZero={doZero} notify={notify} onDone={onCreated} activeJobs={activeJobs} />
-          : <p className="pp-note">Escolha onde.</p>
+      {isPlan && (
+        <>
+          {linked.length > 1 && (
+            <div className="ag-field">
+              <MetaLabel micro>Faculdade</MetaLabel>
+              <div className="seg ag-seg" role="radiogroup" aria-label="Faculdade">
+                {[...linked.map((p) => [p.value, p.label]), ['ambas', 'As duas']].map(([v, l]) => (
+                  <button key={v} type="button" role="radio" aria-checked={planProfile === v} className="seg-item"
+                    data-on={planProfile === v || undefined} onClick={() => setPlanProfile(v)}>{l}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          <AssistirPlanner key={planProfile} disciplines={planDiscs} velocidade={velocidade} doZero={doZero}
+            notify={notify} onDone={onCreated} activeJobs={activeJobs} />
+        </>
       )}
 
-      {profile && !serving && (
+      {!isPlan && profile && !serving && (
         <p className="pp-note">Nenhuma máquina online atende {profileLabel(profile)} agora — a tarefa espera na fila.</p>
       )}
 

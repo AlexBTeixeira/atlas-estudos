@@ -203,7 +203,7 @@ export default function PortalPanel({ disciplineId = null, profile, title, allow
                 </div>
                 {assistMode === 'espacar' ? (
                   discipline
-                    ? <AssistirPlanner disciplines={[discipline]} velocidade={velocidade} doZero={doZero} notify={notify} activeJobs={jobs}
+                    ? <AssistirPlanner disciplines={[discipline]} selectAll velocidade={velocidade} doZero={doZero} notify={notify} activeJobs={jobs}
                         onDone={() => { setAssistOpen(false); load() }} />
                     : <p className="pp-note">Carregando a disciplina…</p>
                 ) : (<>

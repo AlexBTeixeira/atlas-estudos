@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db.js'
 import { api } from '../api/client.js'
 import {
-  PLAN_WINDOWS, pendingAulas, planAssistirSlots, whenLabel, hoursLabel, disciplineName, profileLabel, profileOf
+  PLAN_WINDOWS, pendingAulas, planAssistirSlots, whenLabel, hoursLabel, disciplineName, profileLabel, profileOf, lessonStats
 } from '../lib/disciplines.js'
 import { MetaLabel, PressableScale, inputStyle } from './primitives.jsx'
 
@@ -15,8 +15,10 @@ import { MetaLabel, PressableScale, inputStyle } from './primitives.jsx'
  * ANTES de confirmar — quem agenda vê exatamente quando cada aula vai tocar e
  * pode sortear de novo. O servidor só valida e grava (`POST /portal/plans`).
  *
- * Usado no painel da disciplina (uma disciplina) e na tela Agente (uma
- * disciplina ou o curso inteiro de um perfil).
+ * Usado no painel da disciplina (uma disciplina) e na tela Agente (várias, de
+ * um perfil ou dos dois). Só aparecem as disciplinas com tempo a registrar; a
+ * pessoa marca quais entram (e, abrindo uma, quais aulas) — todas as aulas
+ * marcadas vão para o MESMO plano, em sequência, espalhadas pelos dias.
  */
 const RITMOS = [
   { value: 1, label: 'Todo dia' },
@@ -24,12 +26,14 @@ const RITMOS = [
   { value: 3, label: 'A cada 3 dias' }
 ]
 const PREVIEW_ROWS = 6
+/** Disciplina com isto ou mais do vídeo já registrado não é pendente (o que sobra são frações de parte). */
+const PENDING_BELOW = 0.9
 
 function dayKeySP(d) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 }
 
-export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = false, notify, onDone, targetAgentId, activeJobs = [] }) {
+export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = false, notify, onDone, targetAgentId, activeJobs = [], selectAll = false }) {
   const today = dayKeySP(new Date())
   const tomorrow = dayKeySP(new Date(Date.now() + 86400000))
   const [startDay, setStartDay] = useState(tomorrow)
@@ -40,6 +44,11 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9))
   const [showAll, setShowAll] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Seleção: disciplinas marcadas, aulas DESMARCADAS dentro delas e quais estão abertas.
+  const [picked, setPicked] = useState(() => new Set(selectAll ? (disciplines || []).map((d) => d.id) : []))
+  const [skipped, setSkipped] = useState(() => new Set())
+  const [openDisc, setOpenDisc] = useState(() => new Set())
+  const toggleIn = (set, setter, key) => setter(() => { const n = new Set(set); n.has(key) ? n.delete(key) : n.add(key); return n })
 
   const ids = (disciplines || []).map((d) => d.id).join(',')
   const lessonsByDisc = useLiveQuery(async () => {
@@ -54,11 +63,28 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
   // de fato para a fila. Tarefa da disciplina INTEIRA tira a disciplina toda.
   const busyKey = (activeJobs || []).filter((j) => j.kind === 'assistir' && (j.status === 'fila' || j.status === 'rodando'))
     .map((j) => (j.options?.aula ? `a:${j.options.aula}` : `d:${j.discipline_id}`)).sort().join(',')
-  const aulas = useMemo(() => {
+  const pendentes = useMemo(() => {
     const busy = new Set(busyKey ? busyKey.split(',') : [])
     return pendingAulas(disciplines, lessonsByDisc, { velocidade, doZero })
       .filter((a) => !busy.has(`a:${a.lesson.item_id}`) && !busy.has(`d:${a.discipline.id}`))
   }, [lessonsByDisc, ids, velocidade, doZero, busyKey])
+  // Só as disciplinas com alguma aula a registrar, na ordem do curso.
+  const grupos = useMemo(() => {
+    const m = new Map()
+    const ratio = {}
+    for (const [id, ls] of Object.entries(lessonsByDisc || {})) ratio[id] = lessonStats(ls).ratio
+    for (const a of pendentes) {
+      if ((ratio[a.discipline.id] ?? 0) >= PENDING_BELOW) continue
+      if (!m.has(a.discipline.id)) m.set(a.discipline.id, { discipline: a.discipline, aulas: [], est: 0, ratio: ratio[a.discipline.id] ?? 0 })
+      const g = m.get(a.discipline.id); g.aulas.push(a); g.est += a.est
+    }
+    return [...m.values()]
+  }, [pendentes])
+  const aulas = useMemo(
+    () => grupos.flatMap((g) => g.aulas).filter((a) => picked.has(a.discipline.id) && !skipped.has(a.lesson.item_id)),
+    [grupos, picked, skipped]
+  )
+  const pickedDiscs = grupos.filter((g) => picked.has(g.discipline.id)).map((g) => g.discipline)
   const win = PLAN_WINDOWS.find((w) => w.key === windowKey) || PLAN_WINDOWS[0]
   const { slots, unplaced } = useMemo(
     () => planAssistirSlots(aulas, { startDay, window: win, perDay, everyDays, skipWeekends, seed }),
@@ -67,9 +93,10 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
   const totalEst = slots.reduce((s, a) => s + a.est, 0)
   const days = new Set(slots.map((s) => dayKeySP(new Date(s.at)))).size
 
-  const label = disciplines?.length === 1
-    ? `${profileLabel(profileOf(disciplines[0]))} · ${disciplineName(disciplines[0])}`
-    : `${profileLabel(profileOf(disciplines?.[0]))} · ${disciplines?.length || 0} disciplinas`
+  const perfis = [...new Set(pickedDiscs.map((d) => profileLabel(profileOf(d))))].join(' + ')
+  const label = pickedDiscs.length === 1
+    ? `${perfis} · ${disciplineName(pickedDiscs[0])}`
+    : `${perfis} · ${pickedDiscs.length} disciplinas`
 
   async function submit() {
     if (!slots.length || busy) return
@@ -99,11 +126,11 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
     } finally { setBusy(false) }
   }
 
-  if (!aulas.length) {
+  if (!grupos.length) {
     return (
       <p className="pp-note">
         {Object.keys(lessonsByDisc || {}).length
-          ? 'Nada a registrar: as aulas já passaram de 95% ou já têm tarefa na fila.'
+          ? 'Nada pendente: as disciplinas já passaram de 90% registrado ou já têm tarefa na fila.'
           : 'Sem aulas lidas ainda — rode "Atualizar progresso" antes, para o plano saber o que falta.'}
       </p>
     )
@@ -113,6 +140,56 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
 
   return (
     <div className="plan">
+      <div className="ag-field">
+        <div className="plan-pick-head">
+          <MetaLabel micro>Disciplinas com tempo a registrar · {grupos.length}</MetaLabel>
+          {grupos.length > 1 && (
+            <span>
+              <button type="button" className="pp-link" onClick={() => setPicked(new Set(grupos.map((g) => g.discipline.id)))}>Marcar todas</button>
+              {' · '}
+              <button type="button" className="pp-link" onClick={() => setPicked(new Set())}>Limpar</button>
+            </span>
+          )}
+        </div>
+        <ul className="plan-pick">
+          {grupos.map((g) => {
+            const id = g.discipline.id
+            const on = picked.has(id)
+            const fora = g.aulas.filter((a) => skipped.has(a.lesson.item_id)).length
+            const aberto = openDisc.has(id)
+            return (
+              <li key={id} data-on={on || undefined}>
+                <div className="plan-pick-row">
+                  <label className="plan-pick-main">
+                    <input type="checkbox" checked={on} onChange={() => toggleIn(picked, setPicked, id)} />
+                    <span className="plan-pick-name">
+                      {disciplines.some((d) => profileOf(d) !== profileOf(g.discipline)) && <span className="plan-disc">{profileLabel(profileOf(g.discipline))} </span>}
+                      {disciplineName(g.discipline)}
+                    </span>
+                  </label>
+                  <span className="plan-est">{Math.round(g.ratio * 100)}% feito · {g.aulas.length - fora}/{g.aulas.length} aula{g.aulas.length === 1 ? '' : 's'} · ~{hoursLabel(g.est)}</span>
+                  <button type="button" className="pp-link" onClick={() => toggleIn(openDisc, setOpenDisc, id)} aria-expanded={aberto}>{aberto ? 'fechar' : 'aulas'}</button>
+                </div>
+                {aberto && (
+                  <ul className="plan-pick-aulas">
+                    {g.aulas.map((a) => (
+                      <li key={a.lesson.item_id}>
+                        <label>
+                          <input type="checkbox" disabled={!on} checked={on && !skipped.has(a.lesson.item_id)}
+                            onChange={() => toggleIn(skipped, setSkipped, a.lesson.item_id)} />
+                          <span>{a.lesson.title}</span>
+                        </label>
+                        <span className="plan-est">{hoursLabel(a.est)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+
       <div className="ag-field">
         <MetaLabel micro>Começar</MetaLabel>
         <div className="ag-presets">
@@ -157,6 +234,9 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
       <label className="ag-checks"><span><input type="checkbox" checked={skipWeekends} onChange={(e) => setSkipWeekends(e.target.checked)} /> Pular sábados e domingos</span></label>
 
       {/* Prévia: exatamente o que vai para a fila */}
+      {!aulas.length ? (
+        <p className="pp-note">Marque ao menos uma disciplina para ver os horários.</p>
+      ) : (
       <div className="plan-preview">
         <div className="plan-summary">
           <span className="t-bodyEmphasis">{slots.length} aula{slots.length === 1 ? '' : 's'} em {days} dia{days === 1 ? '' : 's'}</span>
@@ -167,7 +247,7 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
             <li key={s.lesson.id || s.lesson.item_id}>
               <span className="plan-when">{whenLabel(s.at)}</span>
               <span className="plan-what">
-                {disciplines.length > 1 && <span className="plan-disc">{String(s.discipline.number ?? '').padStart(2, '0')} · </span>}
+                {pickedDiscs.length > 1 && <span className="plan-disc">{String(s.discipline.number ?? '').padStart(2, '0')} · </span>}
                 {s.lesson.title}
               </span>
               <span className="plan-est">{hoursLabel(s.est)}</span>
@@ -183,6 +263,7 @@ export default function AssistirPlanner({ disciplines, velocidade = 2, doZero = 
           <p className="pp-note">{unplaced} aula(s) ficaram de fora: passariam de ~3 meses à frente, o limite da agenda. Aumente as aulas por dia ou o ritmo.</p>
         )}
       </div>
+      )}
 
       <div className="plan-actions">
         <button type="button" className="chip" onClick={() => setSeed((s) => s + 1)}>Sortear outros horários</button>

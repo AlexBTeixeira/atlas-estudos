@@ -288,3 +288,16 @@
 .ag-plan .ag-row-actions { padding-left: 32px; }
 .ag-plan-cta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; }
 .ag-plan-cta .pp-note { margin: 2px 0 0; }
+
+/* Seleção de disciplinas/aulas do plano */
+.plan-pick-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap; }
+.plan-pick { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); max-height: 340px; overflow-y: auto; }
+.plan-pick > li + li { border-top: 1px solid var(--border); }
+.plan-pick > li[data-on] { background: var(--surface-muted); }
+.plan-pick-row { display: flex; align-items: center; gap: var(--space-sm); padding: 8px 12px; }
+.plan-pick-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; font-size: 14px; line-height: 19px; }
+.plan-pick-name { min-width: 0; overflow-wrap: anywhere; }
+.plan-pick-aulas { list-style: none; margin: 0; padding: 0 12px 8px 36px; }
+.plan-pick-aulas li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: 3px 0; font-size: 13px; }
+.plan-pick-aulas label { display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; }
+@media (max-width: 480px) { .plan-pick-row { flex-wrap: wrap; } .plan-pick-row .plan-est { padding-left: 26px; } }
